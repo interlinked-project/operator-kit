@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -43,11 +44,14 @@ var versions string
 // the test network keeps.
 const history = 100_000
 
+// hostName is a public DNS name, safe to put in a file.
+var hostName = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)+$`)
+
 type options struct {
 	out, clans, friendbot          string
 	home                           bool
 	relayAddr, relayHost, relayTLS string
-	relayCA, history               string
+	relayCA, history, host, issuer string
 }
 
 func main() {
@@ -71,6 +75,10 @@ func main() {
 	flag.StringVar(&o.history, "history", "https://clan.inl.one",
 		"an operator that already serves the clan, to copy its past from; "+
 			"empty: read only the last few days")
+	flag.StringVar(&o.host, "kube", "",
+		"write Kubernetes files for this public name, not Docker Compose")
+	flag.StringVar(&o.issuer, "issuer", "letsencrypt",
+		"with -kube: the cert-manager ClusterIssuer for https")
 	url := flag.String("rpc", "https://soroban-testnet.stellar.org",
 		"the network's RPC address")
 	flag.Parse()
@@ -135,6 +143,9 @@ func run(o options, latest int64, say io.Writer) error {
 	if err := checkClans(o.clans); err != nil {
 		return err
 	}
+	if o.host != "" && (o.home || !hostName.MatchString(o.host)) {
+		return errors.New("-kube takes a public name, and not -home")
+	}
 	payerFile := filepath.Join(o.out, "keys", "payer.env")
 	if _, err := os.Stat(payerFile); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("this folder already holds keys; nothing changed")
@@ -184,13 +195,24 @@ func run(o options, latest int64, say io.Writer) error {
 	}
 	files[".env"] = env
 	files["compose.yaml"] = compose + volumes
+	if o.host != "" {
+		delete(files, ".env")
+		delete(files, "compose.yaml")
+		access := strings.TrimSpace(files["config/access.json"])
+		for name, text := range kube(o, payer.Seed(),
+			hex.EncodeToString(seed[:]), access, past,
+			max(latest-history, 1)) {
+			files[name] = text
+		}
+	}
 	for name, text := range files {
 		p := filepath.Join(o.out, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return err
 		}
 		mode := os.FileMode(0o644)
-		if strings.HasPrefix(name, "keys/") {
+		if strings.HasPrefix(name, "keys/") ||
+			name == "kube/1-keys.yaml" {
 			mode = 0o600
 		}
 		if err := os.WriteFile(p, []byte(text), mode); err != nil {
@@ -217,6 +239,12 @@ func run(o options, latest int64, say io.Writer) error {
 		fmt.Fprintf(say, "\nSend this line to whoever runs the relay %s. "+
 			"It holds no secret:\n\n  %s\n\nAfter they add it, members "+
 			"reach this computer at %s\n", o.relayHost, line, public)
+	}
+	if o.host != "" {
+		fmt.Fprintf(say, "\nPoint %s at your cluster's ingress, then:"+
+			"\n\n  kubectl apply -f kube/\n\nkube/1-keys.yaml holds "+
+			"this computer's keys: keep it private.\n", o.host)
+		return nil
 	}
 	fmt.Fprintf(say, "\nNow start it, in the same folder:\n\n"+
 		"  docker compose up -d\n\nThe clan page is at "+

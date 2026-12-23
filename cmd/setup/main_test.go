@@ -36,3 +36,29 @@ func TestSetup(t *testing.T) {
 		t.Fatal("took a wrong clan")
 	}
 }
+
+func TestKube(t *testing.T) {
+	o := options{out: t.TempDir(), host: "clan.example.org",
+		issuer: "letsencrypt", clans: testClan}
+	if err := run(o, 500_000, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(o.out, "kube", "2-operator.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{testClan, "clan.example.org",
+		"-from=400000", imageName("CLAN_IMAGE"), imageName("PAGE_IMAGE")} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("no %q in the file", want)
+		}
+	}
+	if strings.Contains(string(b), "%!") {
+		t.Error("a value is missing")
+	}
+	if _, err := os.Stat(filepath.Join(o.out, "compose.yaml")); err == nil {
+		t.Error("a compose file was written too")
+	}
+}
+
+const testClan = "CDQAL6MGEPS74TOLZPXEGOOETBKOLAAKF7MFMUOKXHRUKMKQNR3QOLCB"

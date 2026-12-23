@@ -20,6 +20,11 @@ operator with `-history https://...`. Stored files are not copied yet.
 Add `-home` on a computer with no public address, then send the printed line
 to whoever runs the relay. It holds no secret.
 
+**Kubernetes:** add `-kube your.name.org` to write `kube/` instead, then
+`kubectl apply -f kube/`. It needs an ingress controller, and cert-manager
+with a ClusterIssuer (`-issuer`, default `letsencrypt`). The clan service
+and storage run one copy each. Not tried on a cluster yet.
+
 | Service | From |
 |---|---|
 | Clan service, storage | `clan` |
