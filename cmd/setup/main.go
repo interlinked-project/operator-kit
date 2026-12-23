@@ -47,7 +47,7 @@ type options struct {
 	out, clans, friendbot          string
 	home                           bool
 	relayAddr, relayHost, relayTLS string
-	relayCA                        string
+	relayCA, history               string
 }
 
 func main() {
@@ -68,6 +68,9 @@ func main() {
 	flag.StringVar(&o.friendbot, "friendbot",
 		"https://friendbot.stellar.org",
 		"where a test key gets test coins; empty: fund it yourself")
+	flag.StringVar(&o.history, "history", "https://clan.inl.one",
+		"an operator that already serves the clan, to copy its past from; "+
+			"empty: read only the last few days")
 	url := flag.String("rpc", "https://soroban-testnet.stellar.org",
 		"the network's RPC address")
 	flag.Parse()
@@ -159,6 +162,8 @@ func run(o options, latest int64, say io.Writer) error {
 	}
 	env := fmt.Sprintf("CLANS=%s\nCLAN_FROM=%d\n%s",
 		o.clans, max(latest-history, 1), versions)
+	past, missing := pastFrom(o.history, o.clans)
+	env += "HISTORY=" + past + "\n"
 	compose, line, public := composeFile, "", ""
 	if o.home {
 		name := "op-" + hex.EncodeToString(random(4))
@@ -197,6 +202,11 @@ func run(o options, latest int64, say io.Writer) error {
 	}
 	fmt.Fprintf(say, "Written. This computer pays fees with %s\n",
 		payer.Address())
+	if missing != nil {
+		fmt.Fprintf(say, "\nWARNING: the clan's past will not be copied "+
+			"(%v).\nOnly the last few days are read, so an older clan "+
+			"shows\nmissing members and proposals.\n", missing)
+	}
 	if o.friendbot != "" {
 		if err := fund(o.friendbot, payer.Address()); err != nil {
 			fmt.Fprintf(say, "No test coins (%v). Send it some before "+
@@ -212,6 +222,28 @@ func run(o options, latest int64, say io.Writer) error {
 		"  docker compose up -d\n\nThe clan page is at "+
 		"http://127.0.0.1:8741 on this computer.\n")
 	return nil
+}
+
+// pastFrom checks that the other operator can give every clan's history.
+func pastFrom(operator, clans string) (string, error) {
+	operator = strings.TrimRight(operator, "/")
+	if operator == "" {
+		return "", errors.New("no operator to copy from was named")
+	}
+	c := &http.Client{Timeout: 30 * time.Second}
+	for _, id := range strings.Split(clans, ",") {
+		res, err := c.Get(operator + "/api/v1/clan/" + id + "/copy/digest")
+		if err != nil {
+			return "", err
+		}
+		var d struct{ Upto string }
+		err = json.NewDecoder(res.Body).Decode(&d)
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || err != nil || d.Upto == "" {
+			return "", fmt.Errorf("%s has no history of %s", operator, id)
+		}
+	}
+	return operator, nil
 }
 
 func fund(friendbot, account string) error {

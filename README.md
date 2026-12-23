@@ -13,6 +13,10 @@ docker run --rm --user 0 -v "${PWD}:/out" \
 docker compose up -d
 ```
 
+The clan's past (members, old proposals) is copied from
+`https://clan.inl.one` and checked against the ledger. Name another
+operator with `-history https://...`. Stored files are not copied yet.
+
 Add `-home` on a computer with no public address, then send the printed line
 to whoever runs the relay. It holds no secret.
 

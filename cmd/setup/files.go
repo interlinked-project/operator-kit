@@ -15,6 +15,7 @@ services:
       - -addr=0.0.0.0:8490
       - -clan=${CLANS}
       - -from=${CLAN_FROM}
+      - -history=${HISTORY:-}
       - -store=http://store:8470
       - -dir=/data
       - -env=/keys/payer.env
