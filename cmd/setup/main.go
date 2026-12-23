@@ -55,6 +55,12 @@ type options struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "serve" {
+		if err := serve(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	var o options
 	flag.StringVar(&o.out, "out", "/out", "the folder to fill")
 	flag.StringVar(&o.clans, "clan", "",

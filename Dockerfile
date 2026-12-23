@@ -1,5 +1,9 @@
-# The installer: it writes what a computer needs to run a clan's services.
-# The services themselves are their own projects' images.
+# A clan computer in one container, and the installer. The services are
+# their own projects' images; their versions are those of
+# cmd/setup/versions.env (a test keeps the two the same).
+ARG CLAN_IMAGE=ghcr.io/interlinked-project/clan:sha-9ae88ea
+ARG PAGE_IMAGE=ghcr.io/interlinked-project/clan-fe:sha-a19efb4
+
 # built on the build machine's own processor, for the one asked for
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
 ARG TARGETOS TARGETARCH
@@ -10,7 +14,20 @@ RUN go mod download
 COPY cmd ./cmd
 RUN mkdir /out && go build -trimpath -o /out/ ./cmd/setup
 
-FROM alpine:3.22
-RUN apk add --no-cache ca-certificates
+FROM ${CLAN_IMAGE} AS clan
+FROM ghcr.io/fatedier/frpc:v0.71.1 AS frpc
+FROM caddy:2 AS caddy
+
+FROM ${PAGE_IMAGE}
+USER root
+RUN apk add --no-cache ca-certificates \
+    && mkdir /data && chown 10001 /data
+COPY --from=clan /usr/local/bin/operator /usr/local/bin/storage \
+    /usr/local/bin/
+COPY --from=frpc /usr/bin/frpc /usr/local/bin/
+COPY --from=caddy /usr/bin/caddy /usr/local/bin/
 COPY --from=build /out/setup /usr/local/bin/
-CMD ["setup", "-h"]
+ENV HOME=/data
+USER 10001
+EXPOSE 8741 8750
+CMD ["setup", "serve"]

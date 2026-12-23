@@ -1,0 +1,98 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>This clan computer</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 34rem;
+    margin: 0 auto; padding: 1rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; }
+  input, select { box-sizing: border-box; width: 100%; font: inherit;
+    padding: .4rem; }
+  .row { display: flex; justify-content: flex-end; margin-top: 1rem; }
+  button, a.button { font: inherit; padding: .5rem 1.2rem; }
+  code, pre { font-size: .85rem; overflow-wrap: anywhere;
+    white-space: pre-wrap; }
+  #error { color: #b00020; }
+</style>
+<h1>This clan computer</h1>
+<p>This page is only on this computer.</p>
+<form id="form">
+  <label for="clan">Clan address</label>
+  <input id="clan" required placeholder="C..." autocomplete="off">
+  <label for="reach">Members reach this computer</label>
+  <select id="reach">
+    <option value="relay">through the relay call.inl.one</option>
+    <option value="own">at its own public name</option>
+    <option value="local">not at all: only this computer</option>
+  </select>
+  <div id="own">
+    <label for="domain">Public name</label>
+    <input id="domain" placeholder="clan.example.org">
+    <p>Ports 80 and 443 must be open to this container.</p>
+  </div>
+  <label for="past">Copy the clan's past from (empty: last few days)</label>
+  <input id="past">
+  <p id="error" role="alert"></p>
+  <div class="row"><button id="save">Save and start</button></div>
+</form>
+<div id="after" hidden>
+  <h2>Running</h2>
+  <ul id="parts"></ul>
+  <p><a href="http://127.0.0.1:8741" target="_blank">Open the clan page on
+    this computer</a></p>
+  <h2>Join the clan's list</h2>
+  <p>This computer's key: <code id="computer"></code></p>
+  <div id="relay">
+    <p>Send this line to whoever runs the relay. It holds no secret. Until
+      they add it, members cannot reach this computer:</p>
+    <pre id="line"></pre>
+  </div>
+  <div class="row"><a id="add" class="button" target="_blank"
+    rel="noreferrer">Add me to my clan</a></div>
+</div>
+<script>
+const token = "{{token}}";
+const $ = (id) => document.getElementById(id);
+let filled = false;
+const own = () => { $("own").hidden = $("reach").value !== "own"; };
+$("reach").onchange = own;
+
+async function look() {
+  const s = await (await fetch("/state")).json();
+  if (!filled) {
+    for (const k of ["clan", "reach", "domain", "past"]) $(k).value = s[k];
+    filled = true;
+    own();
+  }
+  $("after").hidden = !s.clan;
+  $("computer").textContent = s.computer;
+  $("relay").hidden = !s.relay_line;
+  $("line").textContent = s.relay_line;
+  if (s.add) $("add").href = s.add;
+  $("parts").replaceChildren(...Object.entries(s.parts).map(([k, v]) => {
+    const li = document.createElement("li");
+    li.textContent = k + ": " + v;
+    return li;
+  }));
+}
+
+$("form").onsubmit = async (e) => {
+  e.preventDefault();
+  $("error").textContent = "";
+  $("save").disabled = true;
+  const body = {};
+  for (const k of ["clan", "reach", "domain", "past"]) body[k] = $(k).value;
+  try {
+    const r = await fetch("/settings", { method: "POST",
+      headers: { "X-Token": token }, body: JSON.stringify(body) });
+    if (!r.ok) $("error").textContent = await r.text();
+    await look();
+  } catch {
+    $("error").textContent = "This computer did not answer.";
+  }
+  $("save").disabled = false;
+};
+
+look();
+setInterval(look, 4000);
+</script>

@@ -1,0 +1,400 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/stellar/go/keypair"
+	"github.com/stellar/go/strkey"
+)
+
+// `setup serve` runs every part of a clan computer in one container, and a
+// page on that computer to set it up and change it.
+
+// Settings is what the page changes.
+type Settings struct {
+	Clan string `json:"clan"`
+	// Reach is how members get here: "relay", "own" or "local".
+	Reach string `json:"reach"`
+	// Domain is this computer's own public name, with Reach "own".
+	Domain string `json:"domain"`
+	// Past is the operator to copy the clan's history from; empty: none.
+	Past string `json:"past"`
+	// From is the first ledger to read, for a new copy.
+	From int64 `json:"from"`
+}
+
+// relay is the one relay the page offers.
+const (
+	relayAddr = "80.240.23.92"
+	relayHost = "call.inl.one"
+	relayTLS  = "relay.inl.one"
+)
+
+func (s Settings) check() error {
+	if err := checkClans(s.Clan); err != nil ||
+		strings.Contains(s.Clan, ",") {
+		return errors.New("that is not a clan's address")
+	}
+	switch s.Reach {
+	case "relay", "local":
+	case "own":
+		if !hostName.MatchString(s.Domain) {
+			return errors.New("that is not a public name")
+		}
+	default:
+		return errors.New("choose how members reach this computer")
+	}
+	if s.Past != "" {
+		u, err := url.Parse(s.Past)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return errors.New("the address to copy from starts with https")
+		}
+	}
+	return nil
+}
+
+// computer is what this computer is and runs.
+type computer struct {
+	data, page string
+	payer      *keypair.Full
+	storeSeed  string
+	relayName  string
+	relayPass  string
+
+	// turn lets one restart happen at a time; mu guards set and state.
+	turn  sync.Mutex
+	mu    sync.Mutex
+	set   Settings
+	state map[string]string
+	stop  func()
+}
+
+func newComputer(data, page string) (*computer, error) {
+	c := &computer{data: data, page: page, state: map[string]string{}}
+	keys := filepath.Join(data, "keys.json")
+	var k struct {
+		Payer, Store, RelayName, RelayPass string
+		Funded                             bool
+	}
+	b, err := os.ReadFile(keys)
+	if errors.Is(err, os.ErrNotExist) {
+		p, err := keypair.Random()
+		if err != nil {
+			return nil, err
+		}
+		k.Payer = p.Seed()
+		k.Store = hex.EncodeToString(random(32))
+		k.RelayName = "op-" + hex.EncodeToString(random(4))
+		k.RelayPass = hex.EncodeToString(random(32))
+		b, _ = json.Marshal(k)
+		if err := write(keys, string(b)); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &k); err != nil {
+		return nil, fmt.Errorf("the keys file is damaged: %w", err)
+	}
+	if c.payer, err = keypair.ParseFull(k.Payer); err != nil {
+		return nil, err
+	}
+	c.storeSeed, c.relayName, c.relayPass = k.Store, k.RelayName, k.RelayPass
+	b, err = os.ReadFile(filepath.Join(data, "settings.json"))
+	if err == nil {
+		err = json.Unmarshal(b, &c.set)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return c, nil
+}
+
+// write puts a file in place whole, readable only by the program.
+func write(path, text string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path+".new", []byte(text), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(path+".new", path)
+}
+
+// public is the address members reach this computer at, if it has one.
+func (c *computer) public(s Settings) string {
+	switch s.Reach {
+	case "relay":
+		return "https://" + relayHost + "/relay/" + c.relayName
+	case "own":
+		return "https://" + s.Domain
+	}
+	return ""
+}
+
+// relayLine is what the relay's owner adds; it holds no secret.
+func (c *computer) relayLine() string {
+	return fmt.Sprintf(`"%s": {"secret_sha256": "%x", `+
+		`"paths": ["/relay/%s/"]}`, c.relayName,
+		sha256.Sum256([]byte(c.relayPass)), c.relayName)
+}
+
+type part struct {
+	name string
+	args []string
+	env  []string
+}
+
+// parts writes what the programs read and says which to run.
+func (c *computer) parts(s Settings) ([]part, error) {
+	seed, err := hex.DecodeString(c.storeSeed)
+	if err != nil || len(seed) != 32 {
+		return nil, errors.New("the storage key is damaged")
+	}
+	var raw [32]byte
+	copy(raw[:], seed)
+	store, err := keypair.FromRawSeed(raw)
+	if err != nil {
+		return nil, err
+	}
+	pub, err := strkey.Decode(strkey.VersionByteAccountID, store.Address())
+	if err != nil {
+		return nil, err
+	}
+	at := func(name string) string { return filepath.Join(c.data, name) }
+	files := map[string]string{
+		"payer.env": "SESSION_OPERATOR_SECRET=" + c.payer.Seed() + "\n",
+		"access.json": fmt.Sprintf(`{"writers":["%x"],`+
+			`"copies":["http://127.0.0.1:8470"],"files":[]}`, pub),
+	}
+	public := c.public(s)
+	parts := []part{
+		{"storage", []string{"storage", "serve"}, []string{
+			"STORE_SEED=" + c.storeSeed, "ADDR=127.0.0.1:8470",
+			"DATA=" + at("store"), "ACCESS=" + at("access.json"),
+			"SELF_URL=http://127.0.0.1:8470"}},
+		{"clan", []string{"operator", "-addr=127.0.0.1:8490",
+			"-clan=" + s.Clan, fmt.Sprintf("-from=%d", s.From),
+			"-history=" + s.Past, "-store=http://127.0.0.1:8470",
+			"-dir=" + at("operator"), "-env=" + at("payer.env"),
+			"-payer=operator", "-page=http://127.0.0.1:8741",
+			"-public=" + public},
+			[]string{"CLAN_VERSION=" + imageName("CLAN_IMAGE")}},
+		{"page", []string{"node", filepath.Join(c.page, "server",
+			"serve.js")}, []string{"PORT=8741", "NO_DEMO=1",
+			"OPERATOR=http://127.0.0.1:8490"}},
+	}
+	switch s.Reach {
+	case "relay":
+		toml := strings.ReplaceAll(frpcFile, `"home-web"`, `"127.0.0.1"`)
+		toml = strings.ReplaceAll(toml, "localPort = 80", "localPort = 8780")
+		toml = strings.ReplaceAll(toml, "/etc/frp/ca.crt",
+			filepath.ToSlash(at("relay-ca.crt")))
+		files["frpc.toml"] = toml
+		files["relay-ca.crt"] = relayCA
+		web := strings.Replace(caddyFile, "\tauto_https off\n",
+			"\tauto_https off\n\tadmin off\n", 1)
+		web = strings.Replace(web, ":80 {", ":8780 {", 1)
+		files["Caddyfile"] = strings.ReplaceAll(web, "operator:8490",
+			"127.0.0.1:8490")
+		env := []string{"RELAY_NAME=" + c.relayName,
+			"RELAY_SECRET=" + c.relayPass, "RELAY_HOST=" + relayHost,
+			"RELAY_ADDR=" + relayAddr, "RELAY_TLS_NAME=" + relayTLS}
+		parts = append(parts,
+			part{"relay", []string{"frpc", "-c", at("frpc.toml")}, env},
+			part{"https", []string{"caddy", "run", "--adapter",
+				"caddyfile", "--config", at("Caddyfile")}, env})
+	case "own":
+		files["Caddyfile"] = "{\n\tadmin off\n}\n\n" + s.Domain +
+			" {\n\treverse_proxy 127.0.0.1:8741\n}\n"
+		parts = append(parts, part{"https", []string{"caddy", "run",
+			"--adapter", "caddyfile", "--config", at("Caddyfile")},
+			[]string{"XDG_DATA_HOME=" + at("caddy")}})
+	}
+	for name, text := range files {
+		if err := write(at(name), text); err != nil {
+			return nil, err
+		}
+	}
+	return parts, nil
+}
+
+// restart stops what runs and starts what the settings ask for.
+func (c *computer) restart(parent context.Context) error {
+	c.turn.Lock()
+	defer c.turn.Unlock()
+	if c.stop != nil {
+		c.stop()
+		c.stop = nil
+	}
+	c.mu.Lock()
+	set := c.set
+	c.state = map[string]string{}
+	c.mu.Unlock()
+	if set.Clan == "" {
+		return nil
+	}
+	parts, err := c.parts(set)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(parent)
+	var wg sync.WaitGroup
+	for _, p := range parts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c.keep(ctx, p)
+		}()
+	}
+	c.stop = func() {
+		cancel()
+		wg.Wait()
+	}
+	return nil
+}
+
+func (c *computer) say(ctx context.Context, name, state string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ctx.Err() == nil {
+		c.state[name] = state
+	}
+}
+
+// keep runs one program, and again when it ends.
+func (c *computer) keep(ctx context.Context, p part) {
+	wait := time.Second
+	for ctx.Err() == nil {
+		cmd := exec.CommandContext(ctx, p.args[0], p.args[1:]...)
+		cmd.Env = append(os.Environ(), p.env...)
+		said := &last{}
+		cmd.Stdout = io.MultiWriter(os.Stdout, said)
+		cmd.Stderr = io.MultiWriter(os.Stderr, said)
+		cmd.WaitDelay = 5 * time.Second
+		began := time.Now()
+		err := cmd.Start()
+		if err == nil {
+			c.say(ctx, p.name, "running")
+			err = cmd.Wait()
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		log.Printf("%s ended: %v", p.name, err)
+		c.say(ctx, p.name, "stopped, starting again: "+said.line())
+		if time.Since(began) > time.Minute {
+			wait = time.Second
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, 30*time.Second)
+	}
+}
+
+// last keeps the end of what a program said, to show why it stopped.
+type last struct {
+	mu   sync.Mutex
+	text []byte
+}
+
+func (l *last) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.text = append(l.text, b...)
+	l.text = l.text[max(0, len(l.text)-2000):]
+	return len(b), nil
+}
+
+// line is the line that says it failed, or else the last one.
+func (l *last) line() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	lines := strings.Split(strings.TrimSpace(string(l.text)), "\n")
+	line := lines[len(lines)-1]
+	for _, x := range lines {
+		if strings.Contains(x, "failed") {
+			line = x
+		}
+	}
+	return line[:min(len(line), 300)]
+}
+
+func serve() error {
+	data, page := "/data", "/app"
+	listen := "0.0.0.0:8750"
+	if v := os.Getenv("KIT_DATA"); v != "" {
+		data = v
+	}
+	if v := os.Getenv("KIT_PAGE"); v != "" {
+		page = v
+	}
+	if v := os.Getenv("KIT_LISTEN"); v != "" {
+		listen = v
+	}
+	c, err := newComputer(data, page)
+	if err != nil {
+		return err
+	}
+	ctx, end := signal.NotifyContext(context.Background(),
+		os.Interrupt, syscall.SIGTERM)
+	defer end()
+	go c.coins("https://friendbot.stellar.org")
+	if err := c.restart(ctx); err != nil {
+		log.Print("not started: ", err)
+	}
+	s := &http.Server{Addr: listen, Handler: c.handler(ctx),
+		ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		s.Close()
+	}()
+	log.Print("set this computer up at http://127.0.0.1:8750")
+	if err := s.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// coins asks for test coins until the computer's key has some.
+func (c *computer) coins(friendbot string) {
+	mark := filepath.Join(c.data, "funded")
+	if _, err := os.Stat(mark); err == nil {
+		return
+	}
+	for range 5 {
+		if err := fund(friendbot, c.payer.Address()); err == nil {
+			_ = write(mark, "yes\n")
+			return
+		}
+		// an account that has coins already is refused too
+		time.Sleep(time.Minute)
+	}
+}
+
+// read is what an HTTP body may hold.
+const read = 1 << 16
+
+func decode(w http.ResponseWriter, r *http.Request, into any) error {
+	return json.NewDecoder(io.LimitReader(
+		http.MaxBytesReader(w, r.Body, read), read)).Decode(into)
+}

@@ -5,7 +5,20 @@ install command and one list of versions
 ([cmd/setup/versions.env](cmd/setup/versions.env)); each service is its own
 project's image.
 
-In an empty folder, with Docker installed:
+With Docker installed, one command, the same on every computer:
+
+```sh
+docker run -d --name clan-operator --restart unless-stopped -v clan-operator:/data -p 127.0.0.1:8741:8741 -p 127.0.0.1:8750:8750 ghcr.io/interlinked-project/operator-kit:main
+```
+
+Then set the computer up at http://127.0.0.1:8750, a page only this computer
+can open. Keys and data stay in the `clan-operator` volume. For its own
+public name, add `-p 80:80 -p 443:443`. To update, remove the container, pull
+the image and run the command again.
+
+### Separate containers instead
+
+In an empty folder:
 
 ```sh
 docker run --rm --user 0 -v "${PWD}:/out" \
