@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101014">
+<title>Bricks</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="stage">
+  <div id="hud">
+    <span id="hud-level">Level 1</span>
+    <span id="hud-score">Score: 0</span>
+    <span id="hud-lives">Lives: 3</span>
+  </div>
+  <canvas id="board" width="480" height="640"></canvas>
+  <div id="overlay">
+    <h1 id="overlay-title">Bricks</h1>
+    <p id="overlay-message">Move: arrows / A-D / mouse / touch. Clear every brick.</p>
+    <button id="overlay-button">Play</button>
+  </div>
+</div>
+<script src="game.js"></script>
+</body>
+</html>

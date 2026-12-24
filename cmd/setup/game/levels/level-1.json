@@ -1,0 +1,199 @@
+{
+  "name": "Level 1",
+  "rows": 4,
+  "cols": 8,
+  "bricks": [
+    {
+      "row": 0,
+      "col": 0,
+      "points": 40,
+      "color": "#ff6b6b"
+    },
+    {
+      "row": 0,
+      "col": 1,
+      "points": 40,
+      "color": "#ff6b6b"
+    },
+    {
+      "row": 0,
+      "col": 2,
+      "points": 40,
+      "color": "#ff6b6b"
+    },
+    {
+      "row": 0,
+      "col": 3,
+      "points": 40,
+      "color": "#ff6b6b"
+    },
+    {
+      "row": 0,
+      "col": 4,
+      "points": 40,
+      "color": "#ff6b6b"
+    },
+    {
+      "row": 0,
+      "col": 5,
+      "points": 40,
+      "color": "#ff6b6b"
+    },
+    {
+      "row": 0,
+      "col": 6,
+      "points": 40,
+      "color": "#ff6b6b"
+    },
+    {
+      "row": 0,
+      "col": 7,
+      "points": 40,
+      "color": "#ff6b6b"
+    },
+    {
+      "row": 1,
+      "col": 0,
+      "points": 30,
+      "color": "#ffd25f"
+    },
+    {
+      "row": 1,
+      "col": 1,
+      "points": 30,
+      "color": "#ffd25f"
+    },
+    {
+      "row": 1,
+      "col": 2,
+      "points": 30,
+      "color": "#ffd25f"
+    },
+    {
+      "row": 1,
+      "col": 3,
+      "points": 30,
+      "color": "#ffd25f"
+    },
+    {
+      "row": 1,
+      "col": 4,
+      "points": 30,
+      "color": "#ffd25f"
+    },
+    {
+      "row": 1,
+      "col": 5,
+      "points": 30,
+      "color": "#ffd25f"
+    },
+    {
+      "row": 1,
+      "col": 6,
+      "points": 30,
+      "color": "#ffd25f"
+    },
+    {
+      "row": 1,
+      "col": 7,
+      "points": 30,
+      "color": "#ffd25f"
+    },
+    {
+      "row": 2,
+      "col": 0,
+      "points": 20,
+      "color": "#8ef58e"
+    },
+    {
+      "row": 2,
+      "col": 1,
+      "points": 20,
+      "color": "#8ef58e"
+    },
+    {
+      "row": 2,
+      "col": 2,
+      "points": 20,
+      "color": "#8ef58e"
+    },
+    {
+      "row": 2,
+      "col": 3,
+      "points": 20,
+      "color": "#8ef58e"
+    },
+    {
+      "row": 2,
+      "col": 4,
+      "points": 20,
+      "color": "#8ef58e"
+    },
+    {
+      "row": 2,
+      "col": 5,
+      "points": 20,
+      "color": "#8ef58e"
+    },
+    {
+      "row": 2,
+      "col": 6,
+      "points": 20,
+      "color": "#8ef58e"
+    },
+    {
+      "row": 2,
+      "col": 7,
+      "points": 20,
+      "color": "#8ef58e"
+    },
+    {
+      "row": 3,
+      "col": 0,
+      "points": 10,
+      "color": "#7fd0ff"
+    },
+    {
+      "row": 3,
+      "col": 1,
+      "points": 10,
+      "color": "#7fd0ff"
+    },
+    {
+      "row": 3,
+      "col": 2,
+      "points": 10,
+      "color": "#7fd0ff"
+    },
+    {
+      "row": 3,
+      "col": 3,
+      "points": 10,
+      "color": "#7fd0ff"
+    },
+    {
+      "row": 3,
+      "col": 4,
+      "points": 10,
+      "color": "#7fd0ff"
+    },
+    {
+      "row": 3,
+      "col": 5,
+      "points": 10,
+      "color": "#7fd0ff"
+    },
+    {
+      "row": 3,
+      "col": 6,
+      "points": 10,
+      "color": "#7fd0ff"
+    },
+    {
+      "row": 3,
+      "col": 7,
+      "points": 10,
+      "color": "#7fd0ff"
+    }
+  ]
+}

@@ -1,0 +1,115 @@
+{
+  "name": "Level 3",
+  "rows": 6,
+  "cols": 9,
+  "bricks": [
+    {
+      "row": 0,
+      "col": 4,
+      "points": 60,
+      "color": "#ff6b6b"
+    },
+    {
+      "row": 1,
+      "col": 3,
+      "points": 50,
+      "color": "#ffd25f"
+    },
+    {
+      "row": 1,
+      "col": 4,
+      "points": 50,
+      "color": "#ffd25f"
+    },
+    {
+      "row": 1,
+      "col": 5,
+      "points": 50,
+      "color": "#ffd25f"
+    },
+    {
+      "row": 2,
+      "col": 2,
+      "points": 40,
+      "color": "#8ef58e"
+    },
+    {
+      "row": 2,
+      "col": 3,
+      "points": 40,
+      "color": "#8ef58e"
+    },
+    {
+      "row": 2,
+      "col": 4,
+      "points": 40,
+      "color": "#8ef58e"
+    },
+    {
+      "row": 2,
+      "col": 5,
+      "points": 40,
+      "color": "#8ef58e"
+    },
+    {
+      "row": 2,
+      "col": 6,
+      "points": 40,
+      "color": "#8ef58e"
+    },
+    {
+      "row": 3,
+      "col": 2,
+      "points": 30,
+      "color": "#7fd0ff"
+    },
+    {
+      "row": 3,
+      "col": 3,
+      "points": 30,
+      "color": "#7fd0ff"
+    },
+    {
+      "row": 3,
+      "col": 4,
+      "points": 30,
+      "color": "#7fd0ff"
+    },
+    {
+      "row": 3,
+      "col": 5,
+      "points": 30,
+      "color": "#7fd0ff"
+    },
+    {
+      "row": 3,
+      "col": 6,
+      "points": 30,
+      "color": "#7fd0ff"
+    },
+    {
+      "row": 4,
+      "col": 3,
+      "points": 20,
+      "color": "#c98f2b"
+    },
+    {
+      "row": 4,
+      "col": 4,
+      "points": 20,
+      "color": "#c98f2b"
+    },
+    {
+      "row": 4,
+      "col": 5,
+      "points": 20,
+      "color": "#c98f2b"
+    },
+    {
+      "row": 5,
+      "col": 4,
+      "points": 10,
+      "color": "#ff8f6b"
+    }
+  ]
+}

@@ -16,6 +16,13 @@ can open. Keys and data stay in the `clan-operator` volume. For its own
 public name, add `-p 80:80 -p 443:443`. To update, remove the container, pull
 the image and run the command again.
 
+### A game for members
+
+Tick **Run the game for members** on the settings page. The computer then
+serves a brick game at its address plus `/game/`, to members of the clan
+only: they prove it with their passkey, and the computer checks the proof
+on the ledger. Nothing is saved.
+
 ### Separate containers instead
 
 In an empty folder:

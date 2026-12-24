@@ -24,6 +24,7 @@ type shown struct {
 	Computer string            `json:"computer"`
 	Public   string            `json:"public"`
 	Add      string            `json:"add"`
+	Play     string            `json:"play"`
 	Parts    map[string]string `json:"parts"`
 }
 
@@ -39,6 +40,9 @@ func (c *computer) view() shown {
 		v.Reach, v.Past = "relay", "https://clan.inl.one"
 		v.Public = ""
 		return v
+	}
+	if v.Game && v.Public != "" {
+		v.Play = v.Public + "/game/"
 	}
 	v.Add = "https://clan.inl.one/#add-computer?" + url.Values{
 		"clan": {v.Clan}, "computer": {v.Computer}, "url": {v.Public},

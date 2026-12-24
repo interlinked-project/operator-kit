@@ -1,0 +1,77 @@
+:root { color-scheme: dark; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #101014;
+  color: #f2f2f2;
+  font-family: "Segoe UI", Arial, sans-serif;
+  overscroll-behavior: contain;
+  height: 100%;
+}
+
+#stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 2vh 2vw;
+  box-sizing: border-box;
+  position: relative;
+}
+
+#hud {
+  display: flex;
+  gap: 1.5em;
+  width: min(480px, 92vw);
+  justify-content: space-between;
+  font-size: 1.1em;
+  margin-bottom: 0.5em;
+}
+
+#hud-lives { color: #ff8f6b; }
+#hud-score { color: #ffd25f; }
+#hud-level { color: #7fd0ff; }
+
+canvas#board {
+  width: min(480px, 92vw);
+  height: auto;
+  aspect-ratio: 480 / 640;
+  background: #0c0c12;
+  border: 1px solid #3a3a42;
+  border-radius: 0.4em;
+  touch-action: none;
+  display: block;
+}
+
+#overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.8em;
+  background: rgba(16, 16, 20, 0.88);
+  text-align: center;
+  padding: 2em;
+  box-sizing: border-box;
+}
+#overlay[hidden] { display: none; }
+
+#overlay h1 { margin: 0; font-size: 2em; color: #7fd0ff; }
+#overlay p { margin: 0; max-width: 26em; color: #ccc; }
+
+#overlay button {
+  font-size: 1.1em;
+  padding: 0.5em 1.4em;
+  border-radius: 0.4em;
+  border: 1px solid #3a3a42;
+  background: #1c1c22;
+  color: #f2f2f2;
+  cursor: pointer;
+}
+#overlay button:hover, #overlay button:focus {
+  border-color: #ffd25f;
+  outline: none;
+}

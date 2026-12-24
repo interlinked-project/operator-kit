@@ -6,6 +6,7 @@
   body { font: 16px/1.5 system-ui, sans-serif; max-width: 34rem;
     margin: 0 auto; padding: 1rem; }
   label { display: block; margin-top: 1rem; font-weight: 600; }
+  input[type=checkbox] { width: auto; }
   input, select { box-sizing: border-box; width: 100%; font: inherit;
     padding: .4rem; }
   .row { display: flex; justify-content: flex-end; margin-top: 1rem; }
@@ -36,6 +37,8 @@
   <input id="cms" placeholder="C... a contract of the distributed CMS">
   <p>A read-only service that serves the contract's documents. The clan page
   lists it under what this computer runs.</p>
+  <label><input type="checkbox" id="game"> Run the game for members</label>
+  <p>Bricks, served by this computer to the members of the clan only.</p>
   <p id="error" role="alert"></p>
   <div class="row"><button id="save">Save and start</button></div>
 </form>
@@ -50,6 +53,13 @@
     <p>After the clan votes this computer in, save this address for it on
       the clan page: Operators, then this computer.</p>
     <div class="row"><button type="button" id="copy">Copy the
+      address</button></div>
+  </div>
+  <div id="play">
+    <h2>The game</h2>
+    <p>Send this address to members:</p>
+    <p><code id="playat"></code></p>
+    <div class="row"><button type="button" id="playcopy">Copy the game
       address</button></div>
   </div>
   <h2>Join the clan's list</h2>
@@ -72,6 +82,7 @@ async function look() {
     for (const k of ["clan", "reach", "domain", "past", "cms"]) {
       $(k).value = s[k] || "";
     }
+    $("game").checked = s.game;
     filled = true;
     own();
   }
@@ -79,6 +90,8 @@ async function look() {
   $("computer").textContent = s.computer;
   $("address").hidden = !s.public;
   $("public").textContent = s.public;
+  $("play").hidden = !s.play;
+  $("playat").textContent = s.play;
   if (s.add) $("add").href = s.add;
   $("parts").replaceChildren(...Object.entries(s.parts).map(([k, v]) => {
     const li = document.createElement("li");
@@ -87,21 +100,25 @@ async function look() {
   }));
 }
 
-$("copy").onclick = async () => {
-  try {
-    await navigator.clipboard.writeText($("public").textContent);
-    $("copy").textContent = "Copied";
-  } catch {
-    getSelection().selectAllChildren($("public"));
-    $("copy").textContent = "Selected: press Ctrl+C";
-  }
+const copier = (button, from) => {
+  $(button).onclick = async () => {
+    try {
+      await navigator.clipboard.writeText($(from).textContent);
+      $(button).textContent = "Copied";
+    } catch {
+      getSelection().selectAllChildren($(from));
+      $(button).textContent = "Selected: press Ctrl+C";
+    }
+  };
 };
+copier("copy", "public");
+copier("playcopy", "playat");
 
 $("form").onsubmit = async (e) => {
   e.preventDefault();
   $("error").textContent = "";
   $("save").disabled = true;
-  const body = {};
+  const body = { game: $("game").checked };
   for (const k of ["clan", "reach", "domain", "past", "cms"]) {
     body[k] = $(k).value;
   }
