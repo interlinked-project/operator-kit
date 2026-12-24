@@ -75,6 +75,7 @@ func (c *computer) handler(ctx context.Context) http.Handler {
 		s.Clan, s.Domain = strings.TrimSpace(s.Clan),
 			strings.TrimSpace(s.Domain)
 		s.Past = strings.TrimRight(strings.TrimSpace(s.Past), "/")
+		s.CMS = strings.TrimSpace(s.CMS)
 		if err := s.check(); err != nil {
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 			return

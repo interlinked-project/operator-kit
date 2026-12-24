@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -38,7 +39,12 @@ type Settings struct {
 	Past string `json:"past"`
 	// From is the first ledger to read, for a new copy.
 	From int64 `json:"from"`
+	// CMS is a contract of the distributed CMS to serve, read only; empty:
+	// this computer does not run the CMS.
+	CMS string `json:"cms"`
 }
+
+var cmsContract = regexp.MustCompile(`^C[A-Z2-7]{55}$`)
 
 // relay is the one relay the page offers.
 const (
@@ -60,6 +66,9 @@ func (s Settings) check() error {
 		}
 	default:
 		return errors.New("choose how members reach this computer")
+	}
+	if s.CMS != "" && !cmsContract.MatchString(s.CMS) {
+		return errors.New("a CMS is a contract address starting with C")
 	}
 	if s.Past != "" {
 		u, err := url.Parse(s.Past)
@@ -206,11 +215,16 @@ func (c *computer) parts(s Settings) ([]part, error) {
 			"-history=" + s.Past, "-store=http://127.0.0.1:8470",
 			"-dir=" + at("operator"), "-env=" + at("payer.env"),
 			"-payer=operator", "-page=http://127.0.0.1:8741",
-			"-public=" + public},
+			"-public=" + public, "-cms=" + cmsAddr(s)},
 			[]string{"CLAN_VERSION=" + imageName("CLAN_IMAGE")}},
 		{"page", []string{"node", filepath.Join(c.page, "server",
 			"serve.js")}, []string{"PORT=8741", "NO_DEMO=1",
 			"OPERATOR=http://127.0.0.1:8490"}},
+	}
+	if s.CMS != "" {
+		parts = append(parts, part{"cms", []string{"cms", "serve"}, []string{
+			"CMS_CONTRACT=" + s.CMS, "ADDR=127.0.0.1:8480",
+			"STORE_URLS=http://127.0.0.1:8470"}})
 	}
 	switch s.Reach {
 	case "relay":
@@ -255,6 +269,15 @@ loginFailExit`, 1)
 		}
 	}
 	return parts, nil
+}
+
+// cmsAddr is where the clan program asks whether the CMS runs: nothing when
+// this computer does not run it.
+func cmsAddr(s Settings) string {
+	if s.CMS == "" {
+		return ""
+	}
+	return "http://127.0.0.1:8480"
 }
 
 // restart stops what runs and starts what the settings ask for.

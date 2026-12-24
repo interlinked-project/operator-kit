@@ -1,8 +1,9 @@
 # A clan computer in one container, and the installer. The services are
 # their own projects' images; their versions are those of
 # cmd/setup/versions.env (a test keeps the two the same).
-ARG CLAN_IMAGE=ghcr.io/interlinked-project/clan:sha-9ae88ea
-ARG PAGE_IMAGE=ghcr.io/interlinked-project/clan-fe:sha-a19efb4
+ARG CLAN_IMAGE=ghcr.io/interlinked-project/clan:sha-443e472
+ARG PAGE_IMAGE=ghcr.io/interlinked-project/clan-fe:sha-1461b66
+ARG CMS_IMAGE=ghcr.io/interlinked-project/cms:sha-4b89a5c
 
 # built on the build machine's own processor, for the one asked for
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
@@ -15,6 +16,7 @@ COPY cmd ./cmd
 RUN mkdir /out && go build -trimpath -o /out/ ./cmd/setup
 
 FROM ${CLAN_IMAGE} AS clan
+FROM ${CMS_IMAGE} AS cms
 FROM ghcr.io/fatedier/frpc:v0.71.1 AS frpc
 FROM caddy:2 AS caddy
 
@@ -24,6 +26,7 @@ RUN apk add --no-cache ca-certificates \
     && mkdir /data && chown 10001 /data
 COPY --from=clan /usr/local/bin/operator /usr/local/bin/storage \
     /usr/local/bin/
+COPY --from=cms /cms /usr/local/bin/cms
 COPY --from=frpc /usr/bin/frpc /usr/local/bin/
 COPY --from=caddy /usr/bin/caddy /usr/local/bin/
 COPY --from=build /out/setup /usr/local/bin/

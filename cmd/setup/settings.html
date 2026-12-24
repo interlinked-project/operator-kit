@@ -32,6 +32,10 @@
   </div>
   <label for="past">Copy the clan's past from (empty: last few days)</label>
   <input id="past">
+  <label for="cms">Run the CMS for this contract (optional)</label>
+  <input id="cms" placeholder="C... a contract of the distributed CMS">
+  <p>A read-only service that serves the contract's documents. The clan page
+  lists it under what this computer runs.</p>
   <p id="error" role="alert"></p>
   <div class="row"><button id="save">Save and start</button></div>
 </form>
@@ -65,7 +69,9 @@ $("reach").onchange = own;
 async function look() {
   const s = await (await fetch("/state")).json();
   if (!filled) {
-    for (const k of ["clan", "reach", "domain", "past"]) $(k).value = s[k];
+    for (const k of ["clan", "reach", "domain", "past", "cms"]) {
+      $(k).value = s[k] || "";
+    }
     filled = true;
     own();
   }
@@ -96,7 +102,9 @@ $("form").onsubmit = async (e) => {
   $("error").textContent = "";
   $("save").disabled = true;
   const body = {};
-  for (const k of ["clan", "reach", "domain", "past"]) body[k] = $(k).value;
+  for (const k of ["clan", "reach", "domain", "past", "cms"]) {
+    body[k] = $(k).value;
+  }
   try {
     const r = await fetch("/settings", { method: "POST",
       headers: { "X-Token": token }, body: JSON.stringify(body) });
