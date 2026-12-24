@@ -65,12 +65,52 @@ func TestKeysStayAndPartsFollowTheSettings(t *testing.T) {
 	}
 }
 
+func TestTheCMSRunsOnlyWhenAContractIsSet(t *testing.T) {
+	c, err := newComputer(t.TempDir(), "/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cms := "CAKLMVDBND5M7IEUTWBU5AVYDS5JS6WGGNE2KETJQGAET5HKZ5PSEU4I"
+	s := Settings{Clan: testClan, Reach: "local"}
+	off, err := c.parts(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.CMS = cms
+	if err := s.check(); err != nil {
+		t.Fatal(err)
+	}
+	on, err := c.parts(s)
+	if err != nil || len(on) != len(off)+1 {
+		t.Fatalf("%d parts without, %d with: %v", len(off), len(on), err)
+	}
+	has := func(p []part, arg string) bool {
+		for _, x := range p {
+			for _, a := range x.args {
+				if a == arg {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if has(off, "-cms=http://127.0.0.1:8480") ||
+		!has(on, "-cms=http://127.0.0.1:8480") {
+		t.Error("the clan program is told about the CMS wrongly")
+	}
+	for _, bad := range []string{"nonsense", "G" + cms[1:], cms + "x"} {
+		if (Settings{Clan: testClan, Reach: "local", CMS: bad}).check() == nil {
+			t.Errorf("took %q", bad)
+		}
+	}
+}
+
 func TestImageVersionsMatchTheList(t *testing.T) {
 	b, err := os.ReadFile("../../Dockerfile")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"CLAN_IMAGE", "PAGE_IMAGE"} {
+	for _, k := range []string{"CLAN_IMAGE", "PAGE_IMAGE", "CMS_IMAGE"} {
 		if !strings.Contains(string(b), "ARG "+k+"="+imageName(k)) {
 			t.Errorf("%s differs from versions.env", k)
 		}
