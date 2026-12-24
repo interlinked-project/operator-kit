@@ -3,7 +3,7 @@
 # cmd/setup/versions.env (a test keeps the two the same).
 ARG CLAN_IMAGE=ghcr.io/interlinked-project/clan:sha-443e472
 ARG PAGE_IMAGE=ghcr.io/interlinked-project/clan-fe:sha-1461b66
-ARG CMS_IMAGE=ghcr.io/interlinked-project/cms:sha-8720b85
+ARG CMS_IMAGE=ghcr.io/interlinked-project/cms:sha-4b89a5c
 
 # built on the build machine's own processor, for the one asked for
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
