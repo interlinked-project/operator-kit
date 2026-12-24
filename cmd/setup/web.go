@@ -21,11 +21,10 @@ var names = []string{"127.0.0.1:8750", "localhost:8750"}
 // shown is what the page is told. No secret is in it.
 type shown struct {
 	Settings
-	Computer  string            `json:"computer"`
-	Public    string            `json:"public"`
-	RelayLine string            `json:"relay_line"`
-	Add       string            `json:"add"`
-	Parts     map[string]string `json:"parts"`
+	Computer string            `json:"computer"`
+	Public   string            `json:"public"`
+	Add      string            `json:"add"`
+	Parts    map[string]string `json:"parts"`
 }
 
 func (c *computer) view() shown {
@@ -40,9 +39,6 @@ func (c *computer) view() shown {
 		v.Reach, v.Past = "relay", "https://clan.inl.one"
 		v.Public = ""
 		return v
-	}
-	if v.Reach == "relay" {
-		v.RelayLine = c.relayLine()
 	}
 	v.Add = "https://clan.inl.one/#add-computer?" + url.Values{
 		"clan": {v.Clan}, "computer": {v.Computer}, "url": {v.Public},

@@ -76,7 +76,6 @@ type computer struct {
 	payer      *keypair.Full
 	storeSeed  string
 	relayName  string
-	relayPass  string
 
 	// turn lets one restart happen at a time; mu guards set and state.
 	turn  sync.Mutex
@@ -90,8 +89,7 @@ func newComputer(data, page string) (*computer, error) {
 	c := &computer{data: data, page: page, state: map[string]string{}}
 	keys := filepath.Join(data, "keys.json")
 	var k struct {
-		Payer, Store, RelayName, RelayPass string
-		Funded                             bool
+		Payer, Store string
 	}
 	b, err := os.ReadFile(keys)
 	if errors.Is(err, os.ErrNotExist) {
@@ -101,8 +99,6 @@ func newComputer(data, page string) (*computer, error) {
 		}
 		k.Payer = p.Seed()
 		k.Store = hex.EncodeToString(random(32))
-		k.RelayName = "op-" + hex.EncodeToString(random(4))
-		k.RelayPass = hex.EncodeToString(random(32))
 		b, _ = json.Marshal(k)
 		if err := write(keys, string(b)); err != nil {
 			return nil, err
@@ -116,7 +112,7 @@ func newComputer(data, page string) (*computer, error) {
 	if c.payer, err = keypair.ParseFull(k.Payer); err != nil {
 		return nil, err
 	}
-	c.storeSeed, c.relayName, c.relayPass = k.Store, k.RelayName, k.RelayPass
+	c.storeSeed, c.relayName = k.Store, relayName(c.payer.Address())
 	b, err = os.ReadFile(filepath.Join(data, "settings.json"))
 	if err == nil {
 		err = json.Unmarshal(b, &c.set)
@@ -149,11 +145,26 @@ func (c *computer) public(s Settings) string {
 	return ""
 }
 
-// relayLine is what the relay's owner adds; it holds no secret.
-func (c *computer) relayLine() string {
-	return fmt.Sprintf(`"%s": {"secret_sha256": "%x", `+
-		`"paths": ["/relay/%s/"]}`, c.relayName,
-		sha256.Sum256([]byte(c.relayPass)), c.relayName)
+// relayName is the one name, and so path, the relay gives this key.
+func relayName(address string) string {
+	key := strkey.MustDecode(strkey.VersionByteAccountID, address)
+	sum := sha256.Sum256(key)
+	return "k-" + hex.EncodeToString(sum[:12])
+}
+
+// relayEnv proves to the relay that this computer holds its key; the relay
+// lets it in when the clan's list has that key.
+func (c *computer) relayEnv(clan string) ([]string, error) {
+	sig, err := c.payer.Sign(
+		[]byte("interlinked-relay\n" + relayHost + "\n" + c.relayName))
+	if err != nil {
+		return nil, err
+	}
+	return []string{"RELAY_NAME=" + c.relayName,
+		fmt.Sprintf("RELAY_SECRET=%x", sig), "RELAY_CLAN=" + clan,
+		"RELAY_KEY=" + c.payer.Address(), "RELAY_HOST=" + relayHost,
+		"RELAY_ADDR=" + or("KIT_RELAY_ADDR", relayAddr),
+		"RELAY_TLS_NAME=" + relayTLS}, nil
 }
 
 type part struct {
@@ -209,14 +220,24 @@ func (c *computer) parts(s Settings) ([]part, error) {
 			filepath.ToSlash(at("relay-ca.crt")))
 		files["frpc.toml"] = toml
 		files["relay-ca.crt"] = relayCA
+		// a test relay has a certificate of its own
+		if ca := os.Getenv("KIT_RELAY_CA"); ca != "" {
+			files["relay-ca.crt"] = ca
+		}
 		web := strings.Replace(caddyFile, "\tauto_https off\n",
 			"\tauto_https off\n\tadmin off\n", 1)
 		web = strings.Replace(web, ":80 {", ":8780 {", 1)
 		files["Caddyfile"] = strings.ReplaceAll(web, "operator:8490",
 			"127.0.0.1:8490")
-		env := []string{"RELAY_NAME=" + c.relayName,
-			"RELAY_SECRET=" + c.relayPass, "RELAY_HOST=" + relayHost,
-			"RELAY_ADDR=" + relayAddr, "RELAY_TLS_NAME=" + relayTLS}
+		env, err := c.relayEnv(s.Clan)
+		if err != nil {
+			return nil, err
+		}
+		toml = strings.Replace(toml, "loginFailExit", `metadatas.clan = `+
+			`"{{ .Envs.RELAY_CLAN }}"
+metadatas.key = "{{ .Envs.RELAY_KEY }}"
+loginFailExit`, 1)
+		files["frpc.toml"] = toml
 		parts = append(parts,
 			part{"relay", []string{"frpc", "-c", at("frpc.toml")}, env},
 			part{"https", []string{"caddy", "run", "--adapter",
@@ -337,6 +358,14 @@ func (l *last) line() string {
 		}
 	}
 	return line[:min(len(line), 300)]
+}
+
+// or is the environment's value, or else def; tests use it.
+func or(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
 }
 
 func serve() error {

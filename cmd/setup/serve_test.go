@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -74,5 +75,26 @@ func TestImageVersionsMatchTheList(t *testing.T) {
 		if !strings.Contains(string(b), "ARG "+k+"="+imageName(k)) {
 			t.Errorf("%s differs from versions.env", k)
 		}
+	}
+}
+
+// The relay checks the same name and message (web-relay, cmd/gate).
+func TestTheRelayNameAndProofComeFromTheKey(t *testing.T) {
+	c, err := newComputer(t.TempDir(), "/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := c.relayEnv(testClan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := hex.DecodeString(strings.TrimPrefix(env[1], "RELAY_SECRET="))
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := []byte("interlinked-relay\ncall.inl.one\n" + c.relayName)
+	if err := c.payer.Verify(msg, sig); err != nil ||
+		len(c.relayName) != 26 {
+		t.Error(c.relayName, err)
 	}
 }

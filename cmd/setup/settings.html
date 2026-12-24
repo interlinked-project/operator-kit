@@ -40,13 +40,18 @@
   <ul id="parts"></ul>
   <p><a href="http://127.0.0.1:8741" target="_blank">Open the clan page on
     this computer</a></p>
+  <div id="address">
+    <h2>This computer's address</h2>
+    <p><code id="public"></code></p>
+    <p>After the clan votes this computer in, save this address for it on
+      the clan page: Operators, then this computer.</p>
+    <div class="row"><button type="button" id="copy">Copy the
+      address</button></div>
+  </div>
   <h2>Join the clan's list</h2>
   <p>This computer's key: <code id="computer"></code></p>
-  <div id="relay">
-    <p>Send this line to whoever runs the relay. It holds no secret. Until
-      they add it, members cannot reach this computer:</p>
-    <pre id="line"></pre>
-  </div>
+  <p>Once your clan's list has this computer, members can reach it. There
+    is nothing else to set up.</p>
   <div class="row"><a id="add" class="button" target="_blank"
     rel="noreferrer">Add me to my clan</a></div>
 </div>
@@ -66,8 +71,8 @@ async function look() {
   }
   $("after").hidden = !s.clan;
   $("computer").textContent = s.computer;
-  $("relay").hidden = !s.relay_line;
-  $("line").textContent = s.relay_line;
+  $("address").hidden = !s.public;
+  $("public").textContent = s.public;
   if (s.add) $("add").href = s.add;
   $("parts").replaceChildren(...Object.entries(s.parts).map(([k, v]) => {
     const li = document.createElement("li");
@@ -75,6 +80,16 @@ async function look() {
     return li;
   }));
 }
+
+$("copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("public").textContent);
+    $("copy").textContent = "Copied";
+  } catch {
+    getSelection().selectAllChildren($("public"));
+    $("copy").textContent = "Selected: press Ctrl+C";
+  }
+};
 
 $("form").onsubmit = async (e) => {
   e.preventDefault();
