@@ -30,7 +30,7 @@ var doorScript []byte
 
 const (
 	// signAt is where a member proves who they are.
-	signAt = "https://inl.one/_/clan/sign#"
+	signAt = "https://account.inl.one/_/clan/sign#"
 	// visit is how long a member stays in before proving it again.
 	visit = 8 * time.Hour
 	// recheck is how long a membership read from the ledger is believed.
