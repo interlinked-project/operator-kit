@@ -28,19 +28,30 @@ docker run -d --name clan-operator --restart unless-stopped -v clan-operator:/da
 
 ### Your own relay
 
-With way 1 members reach the computer through `call.inl.one`. A clan can run
-its own relay from the same image, on a server with a name pointing to it.
-Put the DNS provider's key in a file `relay.env` (for Cloudflare:
-`CLOUDFLARE_DNS_API_TOKEN=...`), then:
+With way 1 members reach a computer through `call.inl.one`. A clan can run
+its own relay instead, on any server with a public address, port 7000 open
+and a name pointing to it. Start the kit there with the command that fits,
+then tick **Run a relay** on its settings page. The page shows the relay
+line; other computers paste it under "through a relay".
+
+Ports 80 and 443 free: no DNS key is needed.
 
 ```sh
-docker run -d --name clan-relay --restart unless-stopped -v clan-relay:/data --env-file relay.env -p 7000:7000 -p 10443:10443 ghcr.io/interlinked-project/operator-kit:main setup relay -name relay.example.org -port 10443
+docker run -d --name clan-operator --restart unless-stopped -v clan-operator:/data -p 127.0.0.1:8741:8741 -p 127.0.0.1:8750:8750 -p 80:80 -p 443:443 -p 7000:7000 ghcr.io/interlinked-project/operator-kit:main
 ```
 
-`docker logs clan-relay` shows the relay line. Paste it on a computer's
-settings page under "through a relay". Computers on a clan's list are let in
-with nothing else to do. Whoever runs a relay can read what passes through
-it.
+Another program already uses ports 80 and 443: the relay takes another port,
+here 10443, and the settings page asks for your DNS provider's key.
+
+```sh
+docker run -d --name clan-operator --restart unless-stopped -v clan-operator:/data -p 127.0.0.1:8741:8741 -p 127.0.0.1:8750:8750 -p 10443:10443 -p 7000:7000 ghcr.io/interlinked-project/operator-kit:main
+```
+
+The settings page of a server is opened from your own computer through SSH,
+as described above for a server without a screen.
+
+Computers on a clan's list are let in with nothing else to do. Whoever runs a
+relay can read what passes through it.
 
 ### Set it up
 

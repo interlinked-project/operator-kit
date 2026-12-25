@@ -1,0 +1,194 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>This clan computer</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 34rem;
+    margin: 0 auto; padding: 1rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; }
+  input[type=checkbox] { width: auto; }
+  input, select { box-sizing: border-box; width: 100%; font: inherit;
+    padding: .4rem; }
+  .row { display: flex; justify-content: flex-end; margin-top: 1rem; }
+  button, a.button { font: inherit; padding: .5rem 1.2rem; }
+  code, pre { font-size: .85rem; overflow-wrap: anywhere;
+    white-space: pre-wrap; }
+  #error { color: #b00020; }
+</style>
+<h1>This clan computer</h1>
+<p>This page is only on this computer.</p>
+<form id="form">
+  <label for="clan">Clan address</label>
+  <input id="clan" required placeholder="C..." autocomplete="off">
+  <label for="reach">Members reach this computer</label>
+  <select id="reach">
+    <option value="relay">through a relay</option>
+    <option value="own">at its own public name</option>
+    <option value="local">not at all: only this computer</option>
+  </select>
+  <div id="far">
+    <label for="relay">Your own relay's line (empty: call.inl.one)</label>
+    <input id="relay" placeholder="inl-relay:...">
+    <p>Whoever runs a relay can read what passes through it.</p>
+  </div>
+  <div id="own">
+    <label for="domain">Public name</label>
+    <input id="domain" placeholder="clan.example.org">
+    <p>Ports 80 and 443 must be open to this container.</p>
+  </div>
+  <label for="past">Copy the clan's past from (empty: last few days)</label>
+  <input id="past">
+  <label for="cms">Run the CMS for this contract (optional)</label>
+  <input id="cms" placeholder="C... a contract of the distributed CMS">
+  <p>A read-only service that serves the contract's documents. The clan page
+  lists it under what this computer runs.</p>
+  <label><input type="checkbox" id="game"> Run the game for members</label>
+  <p>Bricks, served by this computer to the members of the clan only.</p>
+  <label><input type="checkbox" id="run_relay"> Run a relay for the
+    clan</label>
+  <div id="runs">
+    <p>Members reach other computers through this server. It needs a public
+      address, port 7000 open and a name that points to it.</p>
+    <label for="relay_name">Name that points to this server</label>
+    <input id="relay_name" placeholder="relay.example.org">
+    <label for="relay_port">Public port (empty: 443)</label>
+    <input id="relay_port" inputmode="numeric">
+    <p>If another program on this server already uses ports 80 and 443,
+      choose another port and give your DNS provider's key, which proves the
+      name is yours.</p>
+    <label for="dns_provider">DNS provider (empty: cloudflare)</label>
+    <input id="dns_provider">
+    <label for="dns_key">DNS key, as NAME=value (only with another
+      port)</label>
+    <input id="dns_key" type="password" autocomplete="off"
+      placeholder="CLOUDFLARE_DNS_API_TOKEN=...">
+    <p>Make the key at your DNS provider, allowed to edit this zone only.
+      For Cloudflare: My Profile, API Tokens, Edit zone DNS.</p>
+  </div>
+  <p id="error" role="alert"></p>
+  <div class="row"><button id="save">Save and start</button></div>
+</form>
+<div id="after" hidden>
+  <h2>Running</h2>
+  <ul id="parts"></ul>
+  <div id="line">
+    <h2>Your relay line</h2>
+    <p>Paste it on another computer's settings page, under "through a
+      relay".</p>
+    <p><code id="lineat"></code></p>
+    <div class="row"><button type="button" id="linecopy">Copy the relay
+      line</button></div>
+  </div>
+  <div id="clanpart">
+  <p><a href="http://127.0.0.1:8741" target="_blank">Open the clan page on
+    this computer</a></p>
+  <div id="address">
+    <h2>This computer's address</h2>
+    <p><code id="public"></code></p>
+    <p>After the clan votes this computer in, save this address for it on
+      the clan page: Operators, then this computer.</p>
+    <div class="row"><button type="button" id="copy">Copy the
+      address</button></div>
+  </div>
+  <div id="play">
+    <h2>The game</h2>
+    <p>On account.inl.one, under Gated links, make a link to this address
+      for your clan's members, and send them that link. The link must be
+      made by a founder of the clan.</p>
+    <p><code id="playat"></code></p>
+    <div class="row"><button type="button" id="playcopy">Copy the game
+      address</button></div>
+  </div>
+  <h2>Join the clan's list</h2>
+  <p>This computer's key: <code id="computer"></code></p>
+  <p>Once your clan's list has this computer, members can reach it. There
+    is nothing else to set up.</p>
+  <div class="row"><a id="add" class="button" target="_blank"
+    rel="noreferrer">Add me to my clan</a></div>
+  </div>
+</div>
+<script>
+const token = "{{token}}";
+const $ = (id) => document.getElementById(id);
+let filled = false;
+const own = () => {
+  $("own").hidden = $("reach").value !== "own";
+  $("far").hidden = $("reach").value !== "relay";
+  $("runs").hidden = !$("run_relay").checked;
+  // a server may be a relay and nothing else
+  $("clan").required = !$("run_relay").checked;
+};
+$("reach").onchange = own;
+$("run_relay").onchange = own;
+const texts = ["clan", "reach", "domain", "relay", "past", "cms",
+  "relay_name", "dns_provider", "dns_key"];
+
+async function look() {
+  const s = await (await fetch("/state")).json();
+  if (!filled) {
+    for (const k of texts) {
+      $(k).value = s[k] || "";
+    }
+    $("game").checked = s.game;
+    $("run_relay").checked = s.run_relay;
+    $("relay_port").value = s.relay_port || "";
+    if (s.has_key) $("dns_key").placeholder = "kept; empty leaves it";
+    filled = true;
+    own();
+  }
+  $("after").hidden = !s.clan && !s.line;
+  $("clanpart").hidden = !s.clan;
+  $("line").hidden = !s.line;
+  $("lineat").textContent = s.line;
+  $("computer").textContent = s.computer;
+  $("address").hidden = !s.public;
+  $("public").textContent = s.public;
+  $("play").hidden = !s.play;
+  $("playat").textContent = s.play;
+  if (s.add) $("add").href = s.add;
+  $("parts").replaceChildren(...Object.entries(s.parts).map(([k, v]) => {
+    const li = document.createElement("li");
+    li.textContent = k + ": " + v;
+    return li;
+  }));
+}
+
+const copier = (button, from) => {
+  $(button).onclick = async () => {
+    try {
+      await navigator.clipboard.writeText($(from).textContent);
+      $(button).textContent = "Copied";
+    } catch {
+      getSelection().selectAllChildren($(from));
+      $(button).textContent = "Selected: press Ctrl+C";
+    }
+  };
+};
+copier("copy", "public");
+copier("playcopy", "playat");
+copier("linecopy", "lineat");
+
+$("form").onsubmit = async (e) => {
+  e.preventDefault();
+  $("error").textContent = "";
+  $("save").disabled = true;
+  const body = { game: $("game").checked,
+    run_relay: $("run_relay").checked,
+    relay_port: Number($("relay_port").value) || 0 };
+  for (const k of texts) {
+    body[k] = $(k).value;
+  }
+  try {
+    const r = await fetch("/settings", { method: "POST",
+      headers: { "X-Token": token }, body: JSON.stringify(body) });
+    if (!r.ok) $("error").textContent = await r.text();
+    await look();
+  } catch {
+    $("error").textContent = "This computer did not answer.";
+  }
+  $("save").disabled = false;
+};
+
+look();
+setInterval(look, 4000);
+</script>

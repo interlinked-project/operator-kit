@@ -49,3 +49,17 @@ func TestTheRelaysLineAndCertificate(t *testing.T) {
 		t.Fatal("a bad name was taken")
 	}
 }
+
+// Once published empty, by a script of the editor: the page must be there.
+func TestTheSettingsPageIsWhole(t *testing.T) {
+	b, err := os.ReadFile("settings.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"{{token}}", `id="form"`, `id="relay"`,
+		`id="run_relay"`, `id="relay_name"`, `id="lineat"`, "</script>"} {
+		if !strings.Contains(string(b), want) {
+			t.Error("the settings page lacks", want)
+		}
+	}
+}

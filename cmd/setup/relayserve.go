@@ -1,8 +1,9 @@
 package main
 
-// The relay: the same image run as the one name members reach a clan's
-// computers through. It needs a name pointing to the server and the DNS
-// provider's key, for the certificate members' browsers see.
+// The relay: the one name members reach a clan's computers through, run by a
+// computer of the kit that has a name pointing to it. With ports 80 and 443
+// free the web server gets the certificate by itself; where something else
+// holds them, the relay takes another port and the DNS provider's key.
 
 import (
 	"context"
@@ -15,21 +16,61 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
-	"flag"
 	"fmt"
 	"log"
 	"math/big"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
-	"syscall"
+	"regexp"
+	"strings"
 	"time"
 )
 
 type relayServer struct {
 	data, name, address, list string
 	port, control             int
+	// dns is the DNS provider and keys its variables, NAME=value; with no
+	// keys the web server gets the certificate itself, on ports 80 and 443
+	dns  string
+	keys []string
+}
+
+var (
+	dnsProvider = regexp.MustCompile(`^[a-z0-9]+$`)
+	dnsVariable = regexp.MustCompile(`^[A-Z][A-Z0-9_]*=\S+$`)
+)
+
+// relayKit is the relay the settings ask for.
+func relayKit(data string, s Settings) (relayServer, error) {
+	r := relayServer{data: filepath.Join(data, "relay"), name: s.RelayName,
+		address: s.RelayName, port: s.RelayPort, control: 7000,
+		list: "https://clan.inl.one", dns: s.DNSProvider}
+	if r.port == 0 {
+		r.port = 443
+	}
+	if r.dns == "" {
+		r.dns = "cloudflare"
+	}
+	for _, line := range strings.Fields(s.DNSKey) {
+		if !dnsVariable.MatchString(line) {
+			return r, errors.New("the DNS key is written NAME=value, " +
+				"one on a line")
+		}
+		r.keys = append(r.keys, line)
+	}
+	switch {
+	case !hostName.MatchString(r.name):
+		return r, errors.New("give the name that points to this server")
+	case r.port < 1 || r.port > 65535 || r.port == 80 || r.port == 7000:
+		return r, errors.New("choose another port for the relay")
+	case !dnsProvider.MatchString(r.dns):
+		return r, errors.New("that is not a DNS provider's name")
+	case r.port != 443 && len(r.keys) == 0:
+		return r, errors.New("on a port other than 443 the certificate " +
+			"needs your DNS provider's key")
+	}
+	return r, nil
 }
 
 func (s relayServer) at(name string) string {
@@ -123,13 +164,15 @@ path = "/handler"
 ops = ["Login", "NewProxy"]
 `, s.control, filepath.ToSlash(s.at("relay.crt")),
 		filepath.ToSlash(s.at("relay.key")))
-	public := filepath.ToSlash(s.at("lego/certificates/" + s.name))
-	web := fmt.Sprintf(`{
-	auto_https off
-}
-
-https://%s:%d {
-	tls %s.crt %s.key
+	// without the DNS key the web server manages the certificate itself
+	// its own admin port: the computer may run another web server
+	top, tls := "{\n\tadmin localhost:2020\n}\n\n", ""
+	if len(s.keys) > 0 {
+		public := filepath.ToSlash(s.at("lego/certificates/" + s.name))
+		top = "{\n\tadmin localhost:2020\n\tauto_https off\n}\n\n"
+		tls = fmt.Sprintf("\n\ttls %s.crt %s.key", public, public)
+	}
+	web := fmt.Sprintf(`%shttps://%s:%d {%s
 	handle /relay/* {
 		reverse_proxy 127.0.0.1:8080 {
 			# a computer that is not connected must count as down
@@ -149,7 +192,7 @@ https://%s:%d {
 		respond "relay" 404
 	}
 }
-`, s.name, s.port, public, public)
+`, top, s.name, s.port, tls)
 	for name, text := range map[string]string{
 		"frps.toml": frps, "Caddyfile": web, "members.json": "{}",
 	} {
@@ -160,77 +203,66 @@ https://%s:%d {
 	return line, nil
 }
 
-// lego is the certificate program's command; the provider's key is read by
-// it from the environment.
-func (s relayServer) lego(do ...string) *exec.Cmd {
-	args := []string{"--accept-tos", "--email",
-		or("ACME_EMAIL", "admin@"+s.name), "--domains", s.name,
-		"--dns", or("DNS_PROVIDER", "cloudflare"), "--path", s.at("lego")}
+// lego is the certificate program's command; the provider reads its key
+// from the environment.
+func (s relayServer) lego(ctx context.Context, do ...string) error {
+	args := []string{"--accept-tos", "--email", "admin@" + s.name,
+		"--domains", s.name, "--dns", s.dns, "--path", s.at("lego")}
 	if server := os.Getenv("LEGO_SERVER"); server != "" {
 		args = append(args, "--server", server)
 	}
-	cmd := exec.Command("lego", append(args, do...)...)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd
+	cmd := exec.CommandContext(ctx, "lego", append(args, do...)...)
+	cmd.Env = append(os.Environ(), s.keys...)
+	said := &last{}
+	cmd.Stdout, cmd.Stderr = said, said
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("no certificate for %s: %s", s.name, said.line())
+	}
+	return nil
 }
 
-func relayServe(args []string) error {
-	s := relayServer{data: or("KIT_DATA", "/data") + "/relay"}
-	f := flag.NewFlagSet("relay", flag.ContinueOnError)
-	f.StringVar(&s.name, "name", "", "the name pointing to this server")
-	f.IntVar(&s.port, "port", 443, "where members reach the relay")
-	f.IntVar(&s.control, "control", 7000, "where computers connect")
-	f.StringVar(&s.address, "address", "",
-		"the address computers connect to (the name when left out)")
-	f.StringVar(&s.list, "list", "https://clan.inl.one",
-		"whose clan lists say which computers to let in")
-	if err := f.Parse(args); err != nil {
-		return err
+// parts writes the relay's files, gets its certificate if it has to, and
+// says which programs to run; line is what a computer takes.
+func (s relayServer) parts(ctx context.Context) (
+	list []part, line string, err error,
+) {
+	if line, err = s.prepare(); err != nil {
+		return nil, "", err
 	}
-	if s.address == "" {
-		s.address = s.name
-	}
-	line, err := s.prepare()
-	if err != nil {
-		return err
-	}
-	cert := s.at("lego/certificates/" + s.name + ".crt")
-	if _, err := os.Stat(cert); err != nil {
-		if err := s.lego("run").Run(); err != nil {
-			return fmt.Errorf("no certificate for %s (is the DNS "+
-				"provider's key given?): %w", s.name, err)
+	if _, err = os.Stat(s.at("lego/certificates/" + s.name +
+		".crt")); err != nil && len(s.keys) > 0 {
+		wait, done := context.WithTimeout(ctx, 3*time.Minute)
+		defer done()
+		if err = s.lego(wait, "run"); err != nil {
+			return nil, "", err
 		}
 	}
-	ctx, stop := signal.NotifyContext(context.Background(),
-		os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	c := &computer{state: map[string]string{}}
-	for _, p := range []part{
-		{"gate", []string{"gate"}, []string{"ADDR=127.0.0.1:9000",
+	return []part{
+		{"relay gate", []string{"gate"}, []string{"ADDR=127.0.0.1:9000",
 			"MEMBERS=" + s.at("members.json"), "RELAY_HOST=" + s.name,
 			"LIST_URL=" + s.list}},
 		{"relay", []string{"frps", "-c", s.at("frps.toml")}, nil},
-		{"https", []string{"caddy", "run", "--adapter", "caddyfile",
+		{"relay https", []string{"caddy", "run", "--adapter", "caddyfile",
 			"--config", s.at("Caddyfile")},
 			[]string{"XDG_DATA_HOME=" + s.at("caddy")}},
-	} {
-		go c.keep(ctx, p)
-	}
-	log.Printf("Your relay line, to paste on a computer's settings page:"+
-		"\n\n%s\n", line)
-	for {
+	}, line, nil
+}
+
+// renew keeps a certificate got with the DNS key from running out.
+func (s relayServer) renew(ctx context.Context) {
+	for len(s.keys) > 0 {
 		select {
 		case <-ctx.Done():
-			return nil
+			return
 		case <-time.After(12 * time.Hour):
 		}
-		if err := s.lego("renew", "--days", "30").Run(); err != nil {
-			log.Printf("certificate renewal failed: %v", err)
+		if err := s.lego(ctx, "renew", "--days", "30"); err != nil {
+			log.Print(err)
 			continue
 		}
 		// the files changed, not the settings: it has to be told to reload
-		reload := exec.Command("caddy", "reload", "--force", "--adapter",
-			"caddyfile", "--config", s.at("Caddyfile"))
+		reload := exec.CommandContext(ctx, "caddy", "reload", "--force",
+			"--adapter", "caddyfile", "--config", s.at("Caddyfile"))
 		if out, err := reload.CombinedOutput(); err != nil {
 			log.Printf("reload failed: %v %s", err, out)
 		}

@@ -38,6 +38,13 @@ type Settings struct {
 	// Relay is the line of the clan's own relay, with Reach "relay"; empty:
 	// the usual one.
 	Relay string `json:"relay"`
+	// RunRelay makes this computer a clan's relay, at RelayName and
+	// RelayPort. DNSKey is needed where ports 80 and 443 are not free.
+	RunRelay    bool   `json:"run_relay"`
+	RelayName   string `json:"relay_name"`
+	RelayPort   int    `json:"relay_port"`
+	DNSProvider string `json:"dns_provider"`
+	DNSKey      string `json:"dns_key"`
 	// Past is the operator to copy the clan's history from; empty: none.
 	Past string `json:"past"`
 	// From is the first ledger to read, for a new copy.
@@ -60,6 +67,20 @@ const (
 )
 
 func (s Settings) check() error {
+	if s.RunRelay {
+		r, err := relayKit("", s)
+		if err != nil {
+			return err
+		}
+		if s.Reach == "own" && (r.port == 443 || len(r.keys) == 0) {
+			return errors.New("the relay and this computer's own name " +
+				"both want port 443: give the relay another")
+		}
+		// a server may be a relay and nothing else
+		if s.Clan == "" && !s.Game {
+			return nil
+		}
+	}
 	if s.Game && s.Reach == "local" {
 		return errors.New("the game needs an address members can reach")
 	}
@@ -99,6 +120,9 @@ type computer struct {
 	payer      *keypair.Full
 	storeSeed  string
 	relayName  string
+
+	// line is the relay line of the relay this computer runs; guarded by mu.
+	line string
 
 	// game is the door of the game, nil when it does not run; guarded by mu.
 	game *door
@@ -346,14 +370,33 @@ func (c *computer) restart(parent context.Context) error {
 	set := c.set
 	c.state = map[string]string{}
 	c.mu.Unlock()
-	if set.Clan == "" {
-		return nil
-	}
-	parts, err := c.parts(set)
-	if err != nil {
-		return err
-	}
 	ctx, cancel := context.WithCancel(parent)
+	var parts []part
+	var err error
+	if set.Clan != "" {
+		if parts, err = c.parts(set); err != nil {
+			cancel()
+			return err
+		}
+	}
+	line := ""
+	if set.RunRelay {
+		r, err := relayKit(c.data, set)
+		if err != nil {
+			cancel()
+			return err
+		}
+		more, got, err := r.parts(ctx)
+		if err != nil {
+			cancel()
+			return err
+		}
+		parts, line = append(parts, more...), got
+		go r.renew(ctx)
+	}
+	c.mu.Lock()
+	c.line = line
+	c.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, p := range parts {
 		wg.Add(1)
