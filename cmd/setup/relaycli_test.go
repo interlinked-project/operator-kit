@@ -1,6 +1,15 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
+
+func TestFailedTriesWaitLonger(t *testing.T) {
+	if longer(time.Minute) != 2*time.Minute || longer(time.Hour) != time.Hour {
+		t.Fatal("the wait must double, up to an hour")
+	}
+}
 
 func TestTheOneRelayCommand(t *testing.T) {
 	s, err := relayArgs([]string{"-name", "relay.example.org",

@@ -125,6 +125,11 @@ type computer struct {
 	// line is the relay line of the relay this computer runs; guarded by mu.
 	line string
 
+	// found is the line of the relay the clan's list names; guarded by
+	// findMu.
+	findMu sync.Mutex
+	found  string
+
 	// game is the door of the game, nil when it does not run; guarded by mu.
 	game *door
 
@@ -189,7 +194,7 @@ func write(path, text string) error {
 func (c *computer) public(s Settings) string {
 	switch s.Reach {
 	case "relay":
-		r, err := relayOf(s.Relay)
+		r, err := relayOf(c.relayLine(s))
 		if err != nil {
 			return ""
 		}
@@ -285,7 +290,7 @@ func (c *computer) parts(s Settings) ([]part, error) {
 	c.mu.Unlock()
 	switch s.Reach {
 	case "relay":
-		far, err := relayOf(s.Relay)
+		far, err := relayOf(c.relayLine(s))
 		if err != nil {
 			return nil, err
 		}
@@ -371,6 +376,7 @@ func (c *computer) restart(parent context.Context) error {
 	set := c.set
 	c.state = map[string]string{}
 	c.mu.Unlock()
+	c.look(parent)
 	ctx, cancel := context.WithCancel(parent)
 	var parts []part
 	var err error
@@ -418,6 +424,60 @@ func (c *computer) say(ctx context.Context, name, state string) {
 	defer c.mu.Unlock()
 	if ctx.Err() == nil {
 		c.state[name] = state
+	}
+}
+
+// relayLine is the relay to use: the one written, else the one found.
+func (c *computer) relayLine(s Settings) string {
+	if s.Relay != "" {
+		return s.Relay
+	}
+	c.findMu.Lock()
+	defer c.findMu.Unlock()
+	return c.found
+}
+
+// look asks the clan's list for a relay and says whether that changed. The
+// answer is kept on disk, for a start when the list cannot be read.
+func (c *computer) look(ctx context.Context) bool {
+	c.mu.Lock()
+	s := c.set
+	c.mu.Unlock()
+	if s.Reach != "relay" || s.Relay != "" || s.Clan == "" {
+		return false
+	}
+	file := filepath.Join(c.data, "found-relay-"+s.Clan)
+	c.findMu.Lock()
+	had := c.found
+	c.findMu.Unlock()
+	if had == "" {
+		b, _ := os.ReadFile(file)
+		had = string(b)
+	}
+	line := findRelay(ctx, or("KIT_LIST", "https://clan.inl.one"), s.Clan, had)
+	c.findMu.Lock()
+	defer c.findMu.Unlock()
+	changed := line != c.found
+	c.found = line
+	if err := write(file, line); err != nil {
+		log.Print(err)
+	}
+	return changed
+}
+
+// follow restarts the computer when the clan's relay changes.
+func (c *computer) follow(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Minute):
+		}
+		if c.look(ctx) {
+			if err := c.restart(ctx); err != nil {
+				log.Print("not restarted: ", err)
+			}
+		}
 	}
 }
 
@@ -517,6 +577,7 @@ func serve() error {
 	if err := c.restart(ctx); err != nil {
 		log.Print("not started: ", err)
 	}
+	go c.follow(ctx)
 	s := &http.Server{Addr: listen, Handler: c.handler(ctx),
 		ReadHeaderTimeout: 10 * time.Second}
 	go func() {

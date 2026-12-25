@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -131,6 +132,15 @@ func (s relayServer) certificate() (ca string, err error) {
 	return ca, nil
 }
 
+// url is the relay's address, as the clan's list has it.
+func (s relayServer) url() string {
+	u := "https://" + s.name
+	if s.port != 443 {
+		u += ":" + strconv.Itoa(s.port)
+	}
+	return u
+}
+
 // prepare writes what the programs read and gives the relay line.
 func (s relayServer) prepare() (string, error) {
 	if !hostName.MatchString(s.name) {
@@ -171,6 +181,11 @@ ops = ["Login", "NewProxy"]
 
 https://%s:%d {
 	tls %s.crt %s.key
+	# what a computer of the clan needs to use this relay
+	handle %s {
+		header Access-Control-Allow-Origin *
+		respond "%s" 200
+	}
 	handle /relay/* {
 		reverse_proxy 127.0.0.1:8080 {
 			# a computer that is not connected must count as down
@@ -190,7 +205,7 @@ https://%s:%d {
 		respond "relay" 404
 	}
 }
-`, s.name, s.port, public, public)
+`, s.name, s.port, public, public, relayPath, line)
 	for name, text := range map[string]string{
 		"frps.toml": frps, "Caddyfile": web, "members.json": "{}",
 	} {

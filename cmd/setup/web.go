@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 )
@@ -51,9 +50,7 @@ func (c *computer) view() shown {
 	if v.Game && v.Public != "" {
 		v.Play = v.Public + "/game/"
 	}
-	v.Add = "https://clan.inl.one/#add-computer?" + url.Values{
-		"clan": {v.Clan}, "computer": {v.Computer}, "url": {v.Public},
-	}.Encode()
+	v.Add = addLink(v.Clan, v.Computer, v.Public)
 	return v
 }
 

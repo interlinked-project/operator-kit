@@ -8,7 +8,9 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
+	"time"
 )
 
 // relayArgs reads the command's flags as the settings of a relay.
@@ -25,6 +27,11 @@ func relayArgs(args []string) (Settings, error) {
 	return s, s.check()
 }
 
+// longer is the wait after a failed try that waited this long.
+func longer(wait time.Duration) time.Duration {
+	return min(2*wait, time.Hour)
+}
+
 // relayServe runs the relay until it is stopped.
 func relayServe(args []string) error {
 	s, err := relayArgs(args)
@@ -38,9 +45,23 @@ func relayServe(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(),
 		os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	parts, line, err := r.parts(ctx)
-	if err != nil {
-		return err
+	// waiting here, not ending: a restart would ask for the certificate
+	// again at once, and the authority soon refuses for an hour
+	var parts []part
+	var line string
+	for wait := time.Minute; ; wait = longer(wait) {
+		try, give := context.WithCancel(ctx)
+		defer give()
+		if parts, line, err = r.parts(try); err == nil {
+			break
+		}
+		give()
+		log.Printf("%v; trying again in %v", err, wait)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
 	}
 	c := &computer{state: map[string]string{}}
 	for _, p := range parts {
@@ -48,6 +69,15 @@ func relayServe(args []string) error {
 	}
 	log.Printf("Your relay line, to paste on a computer's settings page:"+
 		"\n\n%s\n", line)
+	// one vote makes it known to the clan's computers
+	me, err := newComputer(r.data, "")
+	if err != nil {
+		return err
+	}
+	for _, clan := range strings.Split(r.clans, ",") {
+		log.Printf("To add this relay to the clan %s, open:\n%s\n", clan,
+			addLink(clan, me.payer.Address(), r.url()))
+	}
 	r.renew(ctx)
 	<-ctx.Done()
 	return nil

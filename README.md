@@ -14,7 +14,7 @@ For any computer: a home computer, a laptop or a server. It needs no domain
 name and no open ports.
 
 ```sh
-docker run -d --name clan-operator --restart unless-stopped -v clan-operator:/data -p 127.0.0.1:8741:8741 -p 127.0.0.1:8750:8750 ghcr.io/interlinked-project/operator-kit:main
+docker run --pull always -d --name clan-operator --restart unless-stopped -v clan-operator:/data -p 127.0.0.1:8741:8741 -p 127.0.0.1:8750:8750 ghcr.io/interlinked-project/operator-kit:main
 ```
 
 ### Way 2: at your own domain name
@@ -23,7 +23,7 @@ Only for a server that has a domain name pointing to it and where nothing else
 uses ports 80 and 443.
 
 ```sh
-docker run -d --name clan-operator --restart unless-stopped -v clan-operator:/data -p 127.0.0.1:8741:8741 -p 127.0.0.1:8750:8750 -p 80:80 -p 443:443 ghcr.io/interlinked-project/operator-kit:main
+docker run --pull always -d --name clan-operator --restart unless-stopped -v clan-operator:/data -p 127.0.0.1:8741:8741 -p 127.0.0.1:8750:8750 -p 80:80 -p 443:443 ghcr.io/interlinked-project/operator-kit:main
 ```
 
 ### Your own relay
@@ -41,10 +41,12 @@ Then run one command on the server, with its address in place of
 `SERVER_ADDRESS`:
 
 ```sh
-docker run -d --name clan-relay --restart unless-stopped -v clan-relay:/data -p 9443:9443 -p 7000:7000 -p SERVER_ADDRESS:53:53/udp -p SERVER_ADDRESS:53:53 ghcr.io/interlinked-project/operator-kit:main setup relay -name relay.example.org -clan C...
+docker run --pull always -d --name clan-relay --restart unless-stopped -v clan-relay:/data -p 9443:9443 -p 7000:7000 -p SERVER_ADDRESS:53:53/udp -p SERVER_ADDRESS:53:53 ghcr.io/interlinked-project/operator-kit:main setup relay -name relay.example.org -clan C...
 ```
 
-`docker logs clan-relay` shows the relay line; other computers paste it under
+`docker logs clan-relay` shows a link that puts the relay on the clan's
+list by one vote. Computers of the clan then find it by themselves. It also
+shows the relay line; other computers paste it under
 "through a relay". The relay serves only the clans given. Whoever runs a
 relay can read what passes through it. For another port than 9443, change
 both numbers in `-p` and add `-port`.
