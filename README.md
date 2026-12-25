@@ -5,16 +5,50 @@ install command and one list of versions
 ([cmd/setup/versions.env](cmd/setup/versions.env)); each service is its own
 project's image.
 
-With Docker installed, one command, the same on every computer:
+Docker must be installed. Choose **one** of the two ways and run only its
+command.
+
+### Way 1: through the relay
+
+For any computer: a home computer, a laptop or a server. It needs no domain
+name and no open ports.
 
 ```sh
 docker run -d --name clan-operator --restart unless-stopped -v clan-operator:/data -p 127.0.0.1:8741:8741 -p 127.0.0.1:8750:8750 ghcr.io/interlinked-project/operator-kit:main
 ```
 
-Then set the computer up at http://127.0.0.1:8750, a page only this computer
-can open. Keys and data stay in the `clan-operator` volume. For its own
-public name, add `-p 80:80 -p 443:443`. To update, remove the container, pull
-the image and run the command again.
+### Way 2: at your own domain name
+
+Only for a server that has a domain name pointing to it and where nothing else
+uses ports 80 and 443.
+
+```sh
+docker run -d --name clan-operator --restart unless-stopped -v clan-operator:/data -p 127.0.0.1:8741:8741 -p 127.0.0.1:8750:8750 -p 80:80 -p 443:443 ghcr.io/interlinked-project/operator-kit:main
+```
+
+### Set it up
+
+On the computer itself, open http://127.0.0.1:8750 and choose the same way
+there. Only that computer can open this page.
+
+### If the computer is a server without a screen
+
+Run this on your own computer, with the server's address, and leave it open.
+Then open http://127.0.0.1:8750 on your own computer.
+
+```sh
+ssh -L 8750:127.0.0.1:8750 -L 8741:127.0.0.1:8741 user@server
+```
+
+### Update
+
+Keys and data stay in the `clan-operator` volume. Run these, then the command
+of your way again.
+
+```sh
+docker rm -f clan-operator
+docker pull ghcr.io/interlinked-project/operator-kit:main
+```
 
 ### A game for members
 
