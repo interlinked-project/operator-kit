@@ -111,7 +111,8 @@ func TestImageVersionsMatchTheList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"CLAN_IMAGE", "PAGE_IMAGE", "CMS_IMAGE"} {
+	for _, k := range []string{"CLAN_IMAGE", "PAGE_IMAGE", "CMS_IMAGE",
+		"RELAY_IMAGE"} {
 		if !strings.Contains(string(b), "ARG "+k+"="+imageName(k)) {
 			t.Errorf("%s differs from versions.env", k)
 		}

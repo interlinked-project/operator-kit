@@ -29,9 +29,18 @@ docker run -d --name clan-operator --restart unless-stopped -v clan-operator:/da
 ### Your own relay
 
 With way 1 members reach the computer through `call.inl.one`. A clan can run
-its own relay
-([web-relay](https://github.com/interlinked-project/web-relay)); its setup
-prints one line. Paste it on the settings page under "through a relay".
+its own relay from the same image, on a server with a name pointing to it.
+Put the DNS provider's key in a file `relay.env` (for Cloudflare:
+`CLOUDFLARE_DNS_API_TOKEN=...`), then:
+
+```sh
+docker run -d --name clan-relay --restart unless-stopped -v clan-relay:/data --env-file relay.env -p 7000:7000 -p 10443:10443 ghcr.io/interlinked-project/operator-kit:main setup relay -name relay.example.org -port 10443
+```
+
+`docker logs clan-relay` shows the relay line. Paste it on a computer's
+settings page under "through a relay". Computers on a clan's list are let in
+with nothing else to do. Whoever runs a relay can read what passes through
+it.
 
 ### Set it up
 
