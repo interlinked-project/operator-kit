@@ -35,6 +35,9 @@ type Settings struct {
 	Reach string `json:"reach"`
 	// Domain is this computer's own public name, with Reach "own".
 	Domain string `json:"domain"`
+	// Relay is the line of the clan's own relay, with Reach "relay"; empty:
+	// the usual one.
+	Relay string `json:"relay"`
 	// Past is the operator to copy the clan's history from; empty: none.
 	Past string `json:"past"`
 	// From is the first ledger to read, for a new copy.
@@ -49,7 +52,7 @@ type Settings struct {
 
 var cmsContract = regexp.MustCompile(`^C[A-Z2-7]{55}$`)
 
-// relay is the one relay the page offers.
+// The relay used when no other is named.
 const (
 	relayAddr = "80.240.23.92"
 	relayHost = "call.inl.one"
@@ -63,6 +66,11 @@ func (s Settings) check() error {
 	if err := checkClans(s.Clan); err != nil ||
 		strings.Contains(s.Clan, ",") {
 		return errors.New("that is not a clan's address")
+	}
+	if s.Reach == "relay" {
+		if _, err := relayOf(s.Relay); err != nil {
+			return err
+		}
 	}
 	switch s.Reach {
 	case "relay", "local":
@@ -156,7 +164,11 @@ func write(path, text string) error {
 func (c *computer) public(s Settings) string {
 	switch s.Reach {
 	case "relay":
-		return "https://" + relayHost + "/relay/" + c.relayName
+		r, err := relayOf(s.Relay)
+		if err != nil {
+			return ""
+		}
+		return r.url(c.relayName)
 	case "own":
 		return "https://" + s.Domain
 	}
@@ -172,17 +184,16 @@ func relayName(address string) string {
 
 // relayEnv proves to the relay that this computer holds its key; the relay
 // lets it in when the clan's list has that key.
-func (c *computer) relayEnv(clan string) ([]string, error) {
+func (c *computer) relayEnv(clan string, r relay) ([]string, error) {
 	sig, err := c.payer.Sign(
-		[]byte("interlinked-relay\n" + relayHost + "\n" + c.relayName))
+		[]byte("interlinked-relay\n" + r.Host + "\n" + c.relayName))
 	if err != nil {
 		return nil, err
 	}
 	return []string{"RELAY_NAME=" + c.relayName,
 		fmt.Sprintf("RELAY_SECRET=%x", sig), "RELAY_CLAN=" + clan,
-		"RELAY_KEY=" + c.payer.Address(), "RELAY_HOST=" + relayHost,
-		"RELAY_ADDR=" + or("KIT_RELAY_ADDR", relayAddr),
-		"RELAY_TLS_NAME=" + relayTLS}, nil
+		"RELAY_KEY=" + c.payer.Address(), "RELAY_HOST=" + r.Host,
+		"RELAY_ADDR=" + r.Addr, "RELAY_TLS_NAME=" + r.TLS}, nil
 }
 
 type part struct {
@@ -249,16 +260,18 @@ func (c *computer) parts(s Settings) ([]part, error) {
 	c.mu.Unlock()
 	switch s.Reach {
 	case "relay":
+		far, err := relayOf(s.Relay)
+		if err != nil {
+			return nil, err
+		}
 		toml := strings.ReplaceAll(frpcFile, `"home-web"`, `"127.0.0.1"`)
 		toml = strings.ReplaceAll(toml, "localPort = 80", "localPort = 8780")
 		toml = strings.ReplaceAll(toml, "/etc/frp/ca.crt",
 			filepath.ToSlash(at("relay-ca.crt")))
 		files["frpc.toml"] = toml
-		files["relay-ca.crt"] = relayCA
-		// a test relay has a certificate of its own
-		if ca := os.Getenv("KIT_RELAY_CA"); ca != "" {
-			files["relay-ca.crt"] = ca
-		}
+		toml = strings.Replace(toml, "serverPort = 7000",
+			fmt.Sprintf("serverPort = %d", far.Control), 1)
+		files["relay-ca.crt"] = far.CA
 		web := strings.Replace(caddyFile, "\tauto_https off\n",
 			"\tauto_https off\n\tadmin off\n", 1)
 		web = strings.Replace(web, ":80 {", ":8780 {", 1)
@@ -267,7 +280,7 @@ func (c *computer) parts(s Settings) ([]part, error) {
 			"\n\t}\n\thandle_path ", 1)
 		files["Caddyfile"] = strings.ReplaceAll(web, "operator:8490",
 			"127.0.0.1:8490")
-		env, err := c.relayEnv(s.Clan)
+		env, err := c.relayEnv(s.Clan, far)
 		if err != nil {
 			return nil, err
 		}

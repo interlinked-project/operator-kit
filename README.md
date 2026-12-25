@@ -26,6 +26,13 @@ uses ports 80 and 443.
 docker run -d --name clan-operator --restart unless-stopped -v clan-operator:/data -p 127.0.0.1:8741:8741 -p 127.0.0.1:8750:8750 -p 80:80 -p 443:443 ghcr.io/interlinked-project/operator-kit:main
 ```
 
+### Your own relay
+
+With way 1 members reach the computer through `call.inl.one`. A clan can run
+its own relay
+([web-relay](https://github.com/interlinked-project/web-relay)); its setup
+prints one line. Paste it on the settings page under "through a relay".
+
 ### Set it up
 
 On the computer itself, open http://127.0.0.1:8750 and choose the same way

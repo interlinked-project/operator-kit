@@ -124,7 +124,11 @@ func TestTheRelayNameAndProofComeFromTheKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := c.relayEnv(testClan)
+	far, err := relayOf("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := c.relayEnv(testClan, far)
 	if err != nil {
 		t.Fatal(err)
 	}
