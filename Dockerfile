@@ -1,7 +1,7 @@
 # A clan computer in one container, and the installer. The services are
 # their own projects' images; their versions are those of
 # cmd/setup/versions.env (a test keeps the two the same).
-ARG CLAN_IMAGE=ghcr.io/interlinked-project/clan:sha-2377b75
+ARG CLAN_IMAGE=ghcr.io/interlinked-project/clan:sha-cc202fc
 ARG PAGE_IMAGE=ghcr.io/interlinked-project/clan-fe:sha-56d3bd7
 ARG CMS_IMAGE=ghcr.io/interlinked-project/cms:sha-2e8f867
 
