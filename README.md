@@ -41,7 +41,7 @@ Then run one command on the server, with its address in place of
 `SERVER_ADDRESS`:
 
 ```sh
-docker run --pull always -d --name clan-relay --restart unless-stopped -v clan-relay:/data -p 9443:9443 -p 7000:7000 -p SERVER_ADDRESS:53:53/udp -p SERVER_ADDRESS:53:53 ghcr.io/interlinked-project/operator-kit:main setup relay -name relay.example.org -clan C...
+docker run --pull always -d --name clan-relay --restart unless-stopped -v clan-relay:/data -p 9443:9443 -p 7000:7000 -p 3478:3478 -p 3478:3478/udp -p 49160-49199:49160-49199/udp -p SERVER_ADDRESS:53:53/udp -p SERVER_ADDRESS:53:53 ghcr.io/interlinked-project/operator-kit:main setup relay -name relay.example.org -clan C...
 ```
 
 `docker logs clan-relay` shows a link that puts the relay on the clan's
@@ -50,6 +50,10 @@ shows the relay line; other computers paste it under
 "through a relay". The relay serves only the clans given. Whoever runs a
 relay can read what passes through it. For another port than 9443, change
 both numbers in `-p` and add `-port`.
+
+It is also a relay for calls (ports 3478 and 49160 to 49199). A calls service
+that is given the clan finds it by itself, once the relay is on the clan's
+list.
 
 ### Set it up
 

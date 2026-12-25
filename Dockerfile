@@ -27,7 +27,8 @@ FROM goacme/lego:v4.21.0 AS lego
 
 FROM ${PAGE_IMAGE}
 USER root
-RUN apk add --no-cache ca-certificates \
+# coturn: the relay for calls
+RUN apk add --no-cache ca-certificates coturn \
     && mkdir /data && chown 10001 /data
 COPY --from=clan /usr/local/bin/operator /usr/local/bin/storage \
     /usr/local/bin/

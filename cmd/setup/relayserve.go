@@ -67,7 +67,8 @@ func relayKit(data string, s Settings) (relayServer, error) {
 		return r, errors.New("name the clans the relay serves")
 	case !hostName.MatchString(r.name):
 		return r, errors.New("give the name that points to this server")
-	case r.port < 1 || r.port > 65535 || r.port == 53 || r.port == 7000:
+	case r.port < 1 || r.port > 65535 || r.port == 53 || r.port == 7000 ||
+		r.port == turnPort:
 		return r, errors.New("choose another port for the relay")
 	}
 	return r, nil
@@ -186,6 +187,10 @@ https://%s:%d {
 		header Access-Control-Allow-Origin *
 		respond "%s" 200
 	}
+	# a login for the call relay, for a calls service that lists it
+	handle %s {
+		reverse_proxy %s
+	}
 	handle /relay/* {
 		reverse_proxy 127.0.0.1:8080 {
 			# a computer that is not connected must count as down
@@ -205,7 +210,8 @@ https://%s:%d {
 		respond "relay" 404
 	}
 }
-`, s.name, s.port, public, public, relayPath, line)
+`, s.name, s.port, public, public, relayPath, line,
+		turnPaths, turnAsk)
 	for name, text := range map[string]string{
 		"frps.toml": frps, "Caddyfile": web, "members.json": "{}",
 	} {
@@ -261,7 +267,11 @@ func (s relayServer) parts(ctx context.Context) (
 			return nil, "", err
 		}
 	}
-	return []part{
+	turn, err := s.calls(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	return []part{turn,
 		{"relay gate", []string{"gate"}, []string{"ADDR=127.0.0.1:9000",
 			"MEMBERS=" + s.at("members.json"), "RELAY_HOST=" + s.name,
 			"LIST_URL=" + s.list, "CLANS=" + s.clans}},
