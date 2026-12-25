@@ -1,9 +1,9 @@
 # A clan computer in one container, and the installer. The services are
 # their own projects' images; their versions are those of
 # cmd/setup/versions.env (a test keeps the two the same).
-ARG CLAN_IMAGE=ghcr.io/interlinked-project/clan:sha-443e472
-ARG PAGE_IMAGE=ghcr.io/interlinked-project/clan-fe:sha-1461b66
-ARG CMS_IMAGE=ghcr.io/interlinked-project/cms:sha-4b89a5c
+ARG CLAN_IMAGE=ghcr.io/interlinked-project/clan:sha-2377b75
+ARG PAGE_IMAGE=ghcr.io/interlinked-project/clan-fe:sha-56d3bd7
+ARG CMS_IMAGE=ghcr.io/interlinked-project/cms:sha-2e8f867
 
 # built on the build machine's own processor, for the one asked for
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
