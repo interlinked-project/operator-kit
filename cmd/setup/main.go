@@ -61,6 +61,15 @@ func main() {
 		}
 		return
 	}
+	// the certificate program runs this one to set its proof
+	if len(os.Args) > 1 &&
+		(os.Args[1] == "present" || os.Args[1] == "cleanup") {
+		err := challengeHook(os.Args[1:], os.Getenv("KIT_CHALLENGE"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "relay" {
 		if err := relayServe(os.Args[2:]); err != nil {
 			log.Fatal(err)

@@ -29,41 +29,25 @@ docker run -d --name clan-operator --restart unless-stopped -v clan-operator:/da
 ### Your own relay
 
 With way 1 members reach a computer through `call.inl.one`. A clan can run
-its own relay instead, on any server with a public address, port 7000 open
-and a name pointing to it. Start the kit there with the command that fits,
-then tick **Run a relay** on its settings page. The page shows the relay
-line; other computers paste it under "through a relay".
+its own relay instead, on any server with a public address. At your DNS
+provider add two records once:
 
-On a server, one command does it, with no settings page. Leave out `-port`
-and `-key` (and publish 80 and 443 instead of 9443) when ports 80 and 443 are
-free.
+| Type | Name | Value |
+|---|---|---|
+| A | `relay.example.org` | the server's address |
+| NS | `_acme-challenge.relay.example.org` | `relay.example.org` |
 
-```sh
-docker run -d --name clan-relay --restart unless-stopped -v clan-relay:/data -p 9443:9443 -p 7000:7000 ghcr.io/interlinked-project/operator-kit:main setup relay -name relay.example.org -clan C... -port 9443 -key CLOUDFLARE_DNS_API_TOKEN=...
-```
-
-`docker logs clan-relay` shows the relay line. The same can be done on the
-settings page:
-
-Ports 80 and 443 free: no DNS key is needed.
+Then run one command on the server, with its address in place of
+`SERVER_ADDRESS`:
 
 ```sh
-docker run -d --name clan-operator --restart unless-stopped -v clan-operator:/data -p 127.0.0.1:8741:8741 -p 127.0.0.1:8750:8750 -p 80:80 -p 443:443 -p 7000:7000 ghcr.io/interlinked-project/operator-kit:main
+docker run -d --name clan-relay --restart unless-stopped -v clan-relay:/data -p 9443:9443 -p 7000:7000 -p SERVER_ADDRESS:53:53/udp -p SERVER_ADDRESS:53:53 ghcr.io/interlinked-project/operator-kit:main setup relay -name relay.example.org -clan C...
 ```
 
-Another program already uses ports 80 and 443: the relay takes another port,
-here 10443, and the settings page asks for your DNS provider's key.
-
-```sh
-docker run -d --name clan-operator --restart unless-stopped -v clan-operator:/data -p 127.0.0.1:8741:8741 -p 127.0.0.1:8750:8750 -p 10443:10443 -p 7000:7000 ghcr.io/interlinked-project/operator-kit:main
-```
-
-The settings page of a server is opened from your own computer through SSH,
-as described above for a server without a screen.
-
-The relay serves the clans you name there, or else the computer's own.
-Computers on their lists are let in with nothing else to do. Whoever runs a
-relay can read what passes through it.
+`docker logs clan-relay` shows the relay line; other computers paste it under
+"through a relay". The relay serves only the clans given. Whoever runs a
+relay can read what passes through it. For another port than 9443, change
+both numbers in `-p` and add `-port`.
 
 ### Set it up
 

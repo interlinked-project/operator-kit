@@ -1,9 +1,8 @@
 package main
 
 // The relay: the one name members reach a clan's computers through, run by a
-// computer of the kit that has a name pointing to it. With ports 80 and 443
-// free the web server gets the certificate by itself; where something else
-// holds them, the relay takes another port and the DNS provider's key.
+// computer of the kit that has a name pointing to it. It gets the
+// certificate for that name itself (see selfdns.go).
 
 import (
 	"context"
@@ -32,28 +31,22 @@ type relayServer struct {
 	// clans are the only ones let in, comma separated
 	clans         string
 	port, control int
-	// dns is the DNS provider and keys its variables, NAME=value; with no
-	// keys the web server gets the certificate itself, on ports 80 and 443
-	dns  string
-	keys []string
 }
 
 var (
 	clanAddress = regexp.MustCompile(`^C[A-Z2-7]{55}$`)
-	dnsProvider = regexp.MustCompile(`^[a-z0-9]+$`)
-	dnsVariable = regexp.MustCompile(`^[A-Z][A-Z0-9_]*=\S+$`)
 )
 
 // relayKit is the relay the settings ask for.
+// relayPort is where members reach a relay unless another port is chosen.
+const relayPort = 9443
+
 func relayKit(data string, s Settings) (relayServer, error) {
 	r := relayServer{data: filepath.Join(data, "relay"), name: s.RelayName,
 		address: s.RelayName, port: s.RelayPort, control: 7000,
-		list: "https://clan.inl.one", dns: s.DNSProvider}
+		list: "https://clan.inl.one"}
 	if r.port == 0 {
-		r.port = 443
-	}
-	if r.dns == "" {
-		r.dns = "cloudflare"
+		r.port = relayPort
 	}
 	clans := strings.FieldsFunc(s.RelayClans, func(c rune) bool {
 		return c == ',' || c == ' ' || c == '\n' || c == '\r'
@@ -68,25 +61,13 @@ func relayKit(data string, s Settings) (relayServer, error) {
 		}
 	}
 	r.clans = strings.Join(clans, ",")
-	for _, line := range strings.Fields(s.DNSKey) {
-		if !dnsVariable.MatchString(line) {
-			return r, errors.New("the DNS key is written NAME=value, " +
-				"one on a line")
-		}
-		r.keys = append(r.keys, line)
-	}
 	switch {
 	case r.clans == "":
 		return r, errors.New("name the clans the relay serves")
 	case !hostName.MatchString(r.name):
 		return r, errors.New("give the name that points to this server")
-	case r.port < 1 || r.port > 65535 || r.port == 80 || r.port == 7000:
+	case r.port < 1 || r.port > 65535 || r.port == 53 || r.port == 7000:
 		return r, errors.New("choose another port for the relay")
-	case !dnsProvider.MatchString(r.dns):
-		return r, errors.New("that is not a DNS provider's name")
-	case r.port != 443 && len(r.keys) == 0:
-		return r, errors.New("on a port other than 443 the certificate " +
-			"needs your DNS provider's key")
 	}
 	return r, nil
 }
@@ -182,15 +163,14 @@ path = "/handler"
 ops = ["Login", "NewProxy"]
 `, s.control, filepath.ToSlash(s.at("relay.crt")),
 		filepath.ToSlash(s.at("relay.key")))
-	// without the DNS key the web server manages the certificate itself
-	// its own admin port: the computer may run another web server
-	top, tls := "{\n\tadmin localhost:2020\n}\n\n", ""
-	if len(s.keys) > 0 {
-		public := filepath.ToSlash(s.at("lego/certificates/" + s.name))
-		top = "{\n\tadmin localhost:2020\n\tauto_https off\n}\n\n"
-		tls = fmt.Sprintf("\n\ttls %s.crt %s.key", public, public)
-	}
-	web := fmt.Sprintf(`%shttps://%s:%d {%s
+	public := filepath.ToSlash(s.at("lego/certificates/" + s.name))
+	web := fmt.Sprintf(`{
+	admin localhost:2020
+	auto_https off
+}
+
+https://%s:%d {
+	tls %s.crt %s.key
 	handle /relay/* {
 		reverse_proxy 127.0.0.1:8080 {
 			# a computer that is not connected must count as down
@@ -210,7 +190,7 @@ ops = ["Login", "NewProxy"]
 		respond "relay" 404
 	}
 }
-`, top, s.name, s.port, tls)
+`, s.name, s.port, public, public)
 	for name, text := range map[string]string{
 		"frps.toml": frps, "Caddyfile": web, "members.json": "{}",
 	} {
@@ -221,16 +201,21 @@ ops = ["Login", "NewProxy"]
 	return line, nil
 }
 
-// lego is the certificate program's command; the provider reads its key
-// from the environment.
+// lego is the certificate program; it sets the proof through this program.
 func (s relayServer) lego(ctx context.Context, do ...string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
 	args := []string{"--accept-tos", "--email", "admin@" + s.name,
-		"--domains", s.name, "--dns", s.dns, "--path", s.at("lego")}
+		"--domains", s.name, "--dns", "exec", "--dns.propagation-wait", "5s",
+		"--path", s.at("lego")}
 	if server := os.Getenv("LEGO_SERVER"); server != "" {
 		args = append(args, "--server", server)
 	}
 	cmd := exec.CommandContext(ctx, "lego", append(args, do...)...)
-	cmd.Env = append(os.Environ(), s.keys...)
+	cmd.Env = append(os.Environ(), "EXEC_PATH="+self,
+		"KIT_CHALLENGE="+s.at("challenge"))
 	said := &last{}
 	cmd.Stdout, cmd.Stderr = said, said
 	if err := cmd.Run(); err != nil {
@@ -239,7 +224,8 @@ func (s relayServer) lego(ctx context.Context, do ...string) error {
 	return nil
 }
 
-// parts writes the relay's files, gets its certificate if it has to, and
+// parts writes the relay's files, answers for its name, gets its
+// certificate if it has none, and
 // says which programs to run; line is what a computer takes.
 func (s relayServer) parts(ctx context.Context) (
 	list []part, line string, err error,
@@ -247,8 +233,13 @@ func (s relayServer) parts(ctx context.Context) (
 	if line, err = s.prepare(); err != nil {
 		return nil, "", err
 	}
+	d := selfDNS{name: s.name, file: s.at("challenge")}
+	if _, err = d.listen(ctx, or("KIT_DNS", ":53")); err != nil {
+		return nil, "", fmt.Errorf("port 53 is needed for the "+
+			"certificate: %w", err)
+	}
 	if _, err = os.Stat(s.at("lego/certificates/" + s.name +
-		".crt")); err != nil && len(s.keys) > 0 {
+		".crt")); err != nil {
 		wait, done := context.WithTimeout(ctx, 3*time.Minute)
 		defer done()
 		if err = s.lego(wait, "run"); err != nil {
@@ -266,9 +257,9 @@ func (s relayServer) parts(ctx context.Context) (
 	}, line, nil
 }
 
-// renew keeps a certificate got with the DNS key from running out.
+// renew keeps the certificate from running out.
 func (s relayServer) renew(ctx context.Context) {
-	for len(s.keys) > 0 {
+	for {
 		select {
 		case <-ctx.Done():
 			return

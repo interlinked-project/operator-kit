@@ -54,19 +54,11 @@
     <input id="relay_clans" placeholder="C..., C...">
     <label for="relay_name">Name that points to this server</label>
     <input id="relay_name" placeholder="relay.example.org">
-    <label for="relay_port">Public port (empty: 443)</label>
+    <label for="relay_port">Public port (empty: 9443)</label>
     <input id="relay_port" inputmode="numeric">
-    <p>If another program on this server already uses ports 80 and 443,
-      choose another port and give your DNS provider's key, which proves the
-      name is yours.</p>
-    <label for="dns_provider">DNS provider (empty: cloudflare)</label>
-    <input id="dns_provider">
-    <label for="dns_key">DNS key, as NAME=value (only with another
-      port)</label>
-    <input id="dns_key" type="password" autocomplete="off"
-      placeholder="CLOUDFLARE_DNS_API_TOKEN=...">
-    <p>Make the key at your DNS provider, allowed to edit this zone only.
-      For Cloudflare: My Profile, API Tokens, Edit zone DNS.</p>
+    <p>At your DNS provider, add two records: an A record from the name to
+      this server, and an NS record from _acme-challenge.NAME to the name.
+      Port 53 must be free and open.</p>
   </div>
   <p id="error" role="alert"></p>
   <div class="row"><button id="save">Save and start</button></div>
@@ -124,8 +116,7 @@ const own = () => {
 $("reach").onchange = own;
 $("run_relay").onchange = own;
 const texts = ["clan", "reach", "domain", "relay", "past", "cms",
-  "relay_name", "dns_provider", "dns_key",
-  "relay_clans"];
+  "relay_name", "relay_clans"];
 
 async function look() {
   const s = await (await fetch("/state")).json();
@@ -136,7 +127,6 @@ async function look() {
     $("game").checked = s.game;
     $("run_relay").checked = s.run_relay;
     $("relay_port").value = s.relay_port || "";
-    if (s.has_key) $("dns_key").placeholder = "kept; empty leaves it";
     filled = true;
     own();
   }

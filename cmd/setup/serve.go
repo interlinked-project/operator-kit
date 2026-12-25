@@ -39,12 +39,10 @@ type Settings struct {
 	// the usual one.
 	Relay string `json:"relay"`
 	// RunRelay makes this computer a clan's relay, at RelayName and
-	// RelayPort. DNSKey is needed where ports 80 and 443 are not free.
-	RunRelay    bool   `json:"run_relay"`
-	RelayName   string `json:"relay_name"`
-	RelayPort   int    `json:"relay_port"`
-	DNSProvider string `json:"dns_provider"`
-	DNSKey      string `json:"dns_key"`
+	// RelayPort.
+	RunRelay  bool   `json:"run_relay"`
+	RelayName string `json:"relay_name"`
+	RelayPort int    `json:"relay_port"`
 	// RelayClans are the clans whose computers the relay lets in; empty:
 	// this computer's clan.
 	RelayClans string `json:"relay_clans"`
@@ -75,7 +73,7 @@ func (s Settings) check() error {
 		if err != nil {
 			return err
 		}
-		if s.Reach == "own" && (r.port == 443 || len(r.keys) == 0) {
+		if s.Reach == "own" && r.port == 443 {
 			return errors.New("the relay and this computer's own name " +
 				"both want port 443: give the relay another")
 		}

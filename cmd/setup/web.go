@@ -27,8 +27,7 @@ type shown struct {
 	Play     string            `json:"play"`
 	Parts    map[string]string `json:"parts"`
 	// Line is what computers paste to use the relay run here
-	Line   string `json:"line"`
-	HasKey bool   `json:"has_key"`
+	Line string `json:"line"`
 }
 
 func (c *computer) view() shown {
@@ -39,8 +38,8 @@ func (c *computer) view() shown {
 	for k, s := range c.state {
 		v.Parts[k] = s
 	}
-	// the key is never sent back to the page
-	v.Line, v.HasKey, v.DNSKey = c.line, c.set.DNSKey != "", ""
+	v.Line = c.line
+
 	if v.Clan == "" {
 		if !v.RunRelay {
 			v.Past = "https://clan.inl.one"
@@ -90,13 +89,7 @@ func (c *computer) handler(ctx context.Context) http.Handler {
 		s.CMS = strings.TrimSpace(s.CMS)
 		s.Relay = strings.TrimSpace(s.Relay)
 		s.RelayName = strings.TrimSpace(s.RelayName)
-		s.DNSKey = strings.TrimSpace(s.DNSKey)
 		s.RelayClans = strings.TrimSpace(s.RelayClans)
-		if s.DNSKey == "" && s.RelayPort != 0 && s.RelayPort != 443 {
-			c.mu.Lock()
-			s.DNSKey = c.set.DNSKey // left empty: the one already given
-			c.mu.Unlock()
-		}
 		if err := s.check(); err != nil {
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 			return

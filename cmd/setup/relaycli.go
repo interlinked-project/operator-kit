@@ -18,10 +18,7 @@ func relayArgs(args []string) (Settings, error) {
 	f.StringVar(&s.RelayName, "name", "", "the name pointing to this server")
 	f.StringVar(&s.RelayClans, "clan", "",
 		"the clans served, comma separated")
-	f.IntVar(&s.RelayPort, "port", 443, "where members reach the relay")
-	f.StringVar(&s.DNSKey, "key", "",
-		"the DNS provider's key, NAME=value; only for another port")
-	f.StringVar(&s.DNSProvider, "dns", "cloudflare", "the DNS provider")
+	f.IntVar(&s.RelayPort, "port", relayPort, "where members reach the relay")
 	if err := f.Parse(args); err != nil {
 		return s, err
 	}
