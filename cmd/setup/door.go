@@ -7,9 +7,9 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"embed"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
+	"errors"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -29,8 +29,6 @@ var doorPage []byte
 var doorScript []byte
 
 const (
-	// signAt is where a member proves who they are.
-	signAt = "https://account.inl.one/_/clan/sign#"
 	// visit is how long a member stays in before proving it again.
 	visit = 8 * time.Hour
 	// recheck is how long a membership read from the ledger is believed.
@@ -40,9 +38,10 @@ const (
 
 type door struct {
 	// clan is whose members come in, and url the game's public address,
-	// which a proof must be made for
+	// which a pass must be made for
 	clan, url string
 	ledger    ledger
+	gate      *gate
 	secret    []byte
 	now       func() time.Time
 
@@ -51,9 +50,10 @@ type door struct {
 	seen map[string]time.Time // accounts last read as members
 }
 
-func newDoor(clan, url string, l ledger) *door {
-	return &door{clan: clan, url: url, ledger: l, secret: random(32),
-		now: time.Now, used: map[string]time.Time{},
+func newDoor(clan, url string, l ledger, g *gate) *door {
+	return &door{clan: clan, url: url, ledger: l, gate: g,
+		secret: random(32),
+		now:    time.Now, used: map[string]time.Time{},
 		seen: map[string]time.Time{}}
 }
 
@@ -116,13 +116,27 @@ func (d *door) take(entry string) bool {
 }
 
 func (d *door) enter(w http.ResponseWriter, r *http.Request) {
-	var p proof
-	err := json.NewDecoder(
-		http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&p)
+	var c claims
+	token, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
 	if err == nil {
-		err = p.check(r.Context(), d.ledger, d.clan, d.url, d.now())
+		c, err = d.gate.open(r.Context(), string(token))
 	}
-	if err != nil || !d.take(p.Entry) {
+	if err == nil {
+		err = c.check(r.Context(), d.ledger, d.gate.name, d.clan, d.url,
+			d.now())
+	}
+	p := c.Proof
+	if err == nil {
+		var member bool
+		member, err = d.ledger.member(r.Context(), d.clan, p.Account)
+		if err == nil && !member {
+			err = errors.New("not a member")
+		}
+	}
+	if err == nil && !d.take(p.Entry) {
+		err = errors.New("the approval was used already")
+	}
+	if err != nil {
 		log.Printf("game: refused: %v", err)
 		http.Error(w, "refused", http.StatusForbidden)
 		return
@@ -157,10 +171,6 @@ func (d *door) handler() http.Handler {
 		w.Header().Set("Content-Type", kind+"; charset=utf-8")
 		w.Write(body)
 	}
-	to, _ := json.Marshal(map[string]string{
-		"clan": d.clan, "to": d.url, "name": "the clan's game"})
-	page := []byte(strings.Replace(string(doorPage), "{{sign}}",
-		signAt+base64.RawURLEncoding.EncodeToString(to), 1))
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /enter", d.enter)
 	mux.HandleFunc("GET /door.js", func(
@@ -173,7 +183,7 @@ func (d *door) handler() http.Handler {
 		case d.inside(r):
 			files.ServeHTTP(w, r)
 		case r.URL.Path == "/":
-			send(w, "text/html", page)
+			send(w, "text/html", doorPage)
 		default:
 			http.Error(w, "members only", http.StatusForbidden)
 		}

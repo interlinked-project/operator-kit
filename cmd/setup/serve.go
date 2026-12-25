@@ -239,7 +239,10 @@ func (c *computer) parts(s Settings) ([]part, error) {
 	if s.Game {
 		game = newDoor(s.Clan, public+"/game/", rpc{
 			url:    or("KIT_RPC", "https://soroban-testnet.stellar.org"),
-			source: c.payer.Address()})
+			source: c.payer.Address()},
+			&gate{name: or("KIT_GATE", "https://inl.one/_/gate"),
+				keys: or("KIT_GATE_KEYS",
+					"https://inl.one/_/.well-known/jwks.json")})
 	}
 	c.mu.Lock()
 	c.game = game

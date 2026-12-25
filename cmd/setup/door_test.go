@@ -2,20 +2,26 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/stellar/go/strkey"
 	"github.com/stellar/go/xdr"
 )
 
 type fakeLedger struct {
 	refuse, gone bool
+}
+
+func (f *fakeLedger) founders(context.Context, string) ([]string, error) {
+	return []string{doorFounder}, nil
 }
 
 func (f *fakeLedger) allows(context.Context, xdr.InvokeContractArgs,
@@ -34,16 +40,39 @@ func (f *fakeLedger) member(context.Context, string, string) (bool, error) {
 var (
 	doorClan    = strkey.MustEncode(strkey.VersionByteContract, random(32))
 	doorAccount = strkey.MustEncode(strkey.VersionByteContract, random(32))
+	doorFounder = strkey.MustEncode(strkey.VersionByteContract, random(32))
+
+	gatePublic, gatePrivate, _ = mldsa65.GenerateKey(nil)
 )
+
+const testGate = "https://inl.one/_/gate"
+
+func testDoor(l ledger) *door {
+	return newDoor(doorClan, testURL, l, &gate{name: testGate,
+		known: map[string]*mldsa65.PublicKey{"k": gatePublic}})
+}
+
+// signed makes the token the gate would.
+func signed(c claims) string {
+	enc := base64.RawURLEncoding.EncodeToString
+	body, _ := json.Marshal(c)
+	text := enc([]byte(`{"alg":"ML-DSA-65","kid":"k"}`)) + "." + enc(body)
+	sig := make([]byte, mldsa65.SignatureSize)
+	if err := mldsa65.SignTo(gatePrivate, []byte(text), nil, true,
+		sig); err != nil {
+		panic(err)
+	}
+	return text + "." + enc(sig)
+}
 
 const testURL = "https://call.inl.one/relay/k-1/game/"
 
-// proofFor makes a proof as inl.one does, with a signature the fake ledger
-// does not read.
-func proofFor(t *testing.T, to string) string {
-	p := proof{Clan: doorClan, Account: doorAccount, Destination: to,
-		Expires: time.Now().Add(5 * time.Minute).Unix()}
-	call, err := p.call()
+// passFor makes a pass as inl.one does, with an approval whose signature the
+// fake ledger does not read.
+func passFor(t *testing.T, to, maker string) string {
+	p := proof{Contract: maker, Code: "abc", Account: doorAccount,
+		Audience: testGate, Expires: time.Now().Add(5 * time.Minute).Unix()}
+	call, _, err := p.asked()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,11 +94,8 @@ func proofFor(t *testing.T, to string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := `{"clan":"` + p.Clan + `","account":"` + p.Account +
-		`","destination":"` + p.Destination + `","expires":` +
-		strconv.FormatInt(p.Expires, 10) + `,"entry":"` +
-		p.Entry + `"}`
-	return b
+	return signed(claims{Issuer: testGate, Subject: doorAccount, Audience: to,
+		Expires: p.Expires, Proof: p})
 }
 
 func ask(d *door, method, path, body string,
@@ -86,7 +112,7 @@ func ask(d *door, method, path, body string,
 
 func TestOnlyMembersGetTheGame(t *testing.T) {
 	l := &fakeLedger{}
-	d := newDoor(doorClan, testURL, l)
+	d := testDoor(l)
 	if w := ask(d, "GET", "/game.js", "", nil); w.Code != 403 {
 		t.Fatal("a stranger got the game:", w.Code)
 	}
@@ -94,11 +120,26 @@ func TestOnlyMembersGetTheGame(t *testing.T) {
 		"Members only") {
 		t.Fatal("no door page")
 	}
-	other := proofFor(t, "https://elsewhere.example/")
+	other := passFor(t, "https://elsewhere.example/", doorFounder)
 	if w := ask(d, "POST", "/enter", other, nil); w.Code != 403 {
-		t.Fatal("a proof for another address was taken")
+		t.Fatal("a pass for another address was taken")
 	}
-	good := proofFor(t, testURL)
+	stranger := passFor(t, testURL, doorClan)
+	if w := ask(d, "POST", "/enter", stranger, nil); w.Code != 403 {
+		t.Fatal("a link of no founder was taken")
+	}
+	forgedPass := passFor(t, testURL, doorFounder)
+	forgedPass = forgedPass[:len(forgedPass)-8] + "AAAAAAAA"
+	if w := ask(d, "POST", "/enter", forgedPass, nil); w.Code != 403 {
+		t.Fatal("a pass the gate did not sign was taken")
+	}
+	l.gone = true
+	if w := ask(d, "POST", "/enter", passFor(t, testURL, doorFounder),
+		nil); w.Code != 403 {
+		t.Fatal("not a member, and let in")
+	}
+	l.gone = false
+	good := passFor(t, testURL, doorFounder)
 	w := ask(d, "POST", "/enter", good, nil)
 	if w.Code != 204 {
 		t.Fatal("a member was refused:", w.Code)
@@ -108,7 +149,7 @@ func TestOnlyMembersGetTheGame(t *testing.T) {
 		t.Fatal("cookie:", c.Path, c.HttpOnly, c.Secure)
 	}
 	if w := ask(d, "POST", "/enter", good, nil); w.Code != 403 {
-		t.Fatal("a proof was taken twice")
+		t.Fatal("a pass was taken twice")
 	}
 	for _, path := range []string{"/", "/game.js", "/levels/level-1.json"} {
 		if w := ask(d, "GET", path, "", c); w.Code != 200 {
@@ -128,8 +169,8 @@ func TestOnlyMembersGetTheGame(t *testing.T) {
 }
 
 func TestTheLedgerCanRefuse(t *testing.T) {
-	d := newDoor(doorClan, testURL, &fakeLedger{refuse: true})
-	if w := ask(d, "POST", "/enter", proofFor(t, testURL), nil); w.Code != 403 {
+	d := testDoor(&fakeLedger{refuse: true})
+	if w := ask(d, "POST", "/enter", passFor(t, testURL, doorFounder), nil); w.Code != 403 {
 		t.Fatal("let in though the ledger refused")
 	}
 }

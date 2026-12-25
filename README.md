@@ -20,8 +20,10 @@ the image and run the command again.
 
 Tick **Run the game for members** on the settings page. The computer then
 serves a brick game at its address plus `/game/`, to members of the clan
-only: they prove it with their passkey, and the computer checks the proof
-on the ledger. Nothing is saved.
+only. A founder of the clan makes a gated link on account.inl.one, for the
+clan's members, to that address. A member opens the link and approves with
+their passkey; the computer checks the pass and the approval on the ledger.
+Nothing is saved.
 
 ### Separate containers instead
 
