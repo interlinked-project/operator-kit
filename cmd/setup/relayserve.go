@@ -29,7 +29,9 @@ import (
 
 type relayServer struct {
 	data, name, address, list string
-	port, control             int
+	// clans are the only ones let in, comma separated
+	clans         string
+	port, control int
 	// dns is the DNS provider and keys its variables, NAME=value; with no
 	// keys the web server gets the certificate itself, on ports 80 and 443
 	dns  string
@@ -37,6 +39,7 @@ type relayServer struct {
 }
 
 var (
+	clanAddress = regexp.MustCompile(`^C[A-Z2-7]{55}$`)
 	dnsProvider = regexp.MustCompile(`^[a-z0-9]+$`)
 	dnsVariable = regexp.MustCompile(`^[A-Z][A-Z0-9_]*=\S+$`)
 )
@@ -52,6 +55,19 @@ func relayKit(data string, s Settings) (relayServer, error) {
 	if r.dns == "" {
 		r.dns = "cloudflare"
 	}
+	clans := strings.FieldsFunc(s.RelayClans, func(c rune) bool {
+		return c == ',' || c == ' ' || c == '\n' || c == '\r'
+	})
+	if len(clans) == 0 && s.Clan != "" {
+		clans = []string{s.Clan}
+	}
+	for _, c := range clans {
+		if !clanAddress.MatchString(c) {
+			return r, errors.New("a clan address starts with C and has " +
+				"56 characters")
+		}
+	}
+	r.clans = strings.Join(clans, ",")
 	for _, line := range strings.Fields(s.DNSKey) {
 		if !dnsVariable.MatchString(line) {
 			return r, errors.New("the DNS key is written NAME=value, " +
@@ -60,6 +76,8 @@ func relayKit(data string, s Settings) (relayServer, error) {
 		r.keys = append(r.keys, line)
 	}
 	switch {
+	case r.clans == "":
+		return r, errors.New("name the clans the relay serves")
 	case !hostName.MatchString(r.name):
 		return r, errors.New("give the name that points to this server")
 	case r.port < 1 || r.port > 65535 || r.port == 80 || r.port == 7000:
@@ -240,7 +258,7 @@ func (s relayServer) parts(ctx context.Context) (
 	return []part{
 		{"relay gate", []string{"gate"}, []string{"ADDR=127.0.0.1:9000",
 			"MEMBERS=" + s.at("members.json"), "RELAY_HOST=" + s.name,
-			"LIST_URL=" + s.list}},
+			"LIST_URL=" + s.list, "CLANS=" + s.clans}},
 		{"relay", []string{"frps", "-c", s.at("frps.toml")}, nil},
 		{"relay https", []string{"caddy", "run", "--adapter", "caddyfile",
 			"--config", s.at("Caddyfile")},

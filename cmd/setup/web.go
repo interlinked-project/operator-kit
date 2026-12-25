@@ -91,6 +91,7 @@ func (c *computer) handler(ctx context.Context) http.Handler {
 		s.Relay = strings.TrimSpace(s.Relay)
 		s.RelayName = strings.TrimSpace(s.RelayName)
 		s.DNSKey = strings.TrimSpace(s.DNSKey)
+		s.RelayClans = strings.TrimSpace(s.RelayClans)
 		if s.DNSKey == "" && s.RelayPort != 0 && s.RelayPort != 443 {
 			c.mu.Lock()
 			s.DNSKey = c.set.DNSKey // left empty: the one already given

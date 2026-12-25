@@ -50,7 +50,8 @@ docker run -d --name clan-operator --restart unless-stopped -v clan-operator:/da
 The settings page of a server is opened from your own computer through SSH,
 as described above for a server without a screen.
 
-Computers on a clan's list are let in with nothing else to do. Whoever runs a
+The relay serves the clans you name there, or else the computer's own.
+Computers on their lists are let in with nothing else to do. Whoever runs a
 relay can read what passes through it.
 
 ### Set it up

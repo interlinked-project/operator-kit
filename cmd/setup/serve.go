@@ -45,6 +45,9 @@ type Settings struct {
 	RelayPort   int    `json:"relay_port"`
 	DNSProvider string `json:"dns_provider"`
 	DNSKey      string `json:"dns_key"`
+	// RelayClans are the clans whose computers the relay lets in; empty:
+	// this computer's clan.
+	RelayClans string `json:"relay_clans"`
 	// Past is the operator to copy the clan's history from; empty: none.
 	Past string `json:"past"`
 	// From is the first ledger to read, for a new copy.

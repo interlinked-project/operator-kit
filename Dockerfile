@@ -4,7 +4,7 @@
 ARG CLAN_IMAGE=ghcr.io/interlinked-project/clan:sha-cc202fc
 ARG PAGE_IMAGE=ghcr.io/interlinked-project/clan-fe:sha-56d3bd7
 ARG CMS_IMAGE=ghcr.io/interlinked-project/cms:sha-2e8f867
-ARG RELAY_IMAGE=ghcr.io/interlinked-project/web-relay:sha-e963b76
+ARG RELAY_IMAGE=ghcr.io/interlinked-project/web-relay:sha-53a1f08
 
 # built on the build machine's own processor, for the one asked for
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build

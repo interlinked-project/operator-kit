@@ -63,3 +63,60 @@ func TestTheSettingsPageIsWhole(t *testing.T) {
 		}
 	}
 }
+
+func TestTheRelaySettings(t *testing.T) {
+	ok := Settings{RunRelay: true, RelayName: "relay.example.org",
+		RelayClans: testClan}
+	// ports free: no key, and no clan of its own needed
+	if err := ok.check(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := relayKit(t.TempDir(), ok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.prepare(); err != nil {
+		t.Fatal(err)
+	}
+	web, _ := os.ReadFile(r.at("Caddyfile"))
+	if strings.Contains(string(web), "auto_https") ||
+		strings.Contains(string(web), "tls ") {
+		t.Fatal("the web server must get the certificate itself")
+	}
+	// its own clan when none is written, and never anyone's
+	own := ok
+	own.Clan, own.RelayClans = testClan, ""
+	if r, err := relayKit("", own); err != nil || r.clans != testClan {
+		t.Fatal(r.clans, err)
+	}
+	open := ok
+	open.RelayClans = ""
+	if open.check() == nil {
+		t.Fatal("a relay for any clan was taken")
+	}
+	// ports busy: another port needs the key
+	busy := ok
+	busy.RelayPort = 10443
+	if busy.check() == nil {
+		t.Fatal("another port was taken without a key")
+	}
+	busy.DNSKey = "CLOUDFLARE_DNS_API_TOKEN=x"
+	if err := busy.check(); err != nil {
+		t.Fatal(err)
+	}
+	busy.DNSKey = "nonsense"
+	if busy.check() == nil {
+		t.Fatal("a key that is not NAME=value was taken")
+	}
+}
+
+func TestTheDNSKeyIsNotSentBack(t *testing.T) {
+	c, err := newComputer(t.TempDir(), "/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.set = Settings{RunRelay: true, DNSKey: "A=secret"}
+	if v := c.view(); v.DNSKey != "" || !v.HasKey {
+		t.Fatal("the key went to the page")
+	}
+}
