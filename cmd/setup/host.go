@@ -57,8 +57,9 @@ func (s relayServer) callsProgram(turnSecret, issue string) part {
 			"CALLS_ISSUE_SECRET=" + issue}}
 }
 
-// makeCall asks the calls service for the two links of a new call.
-func makeCall(service, secret string) http.Handler {
+// makeCall asks the calls service for the two links of a new call, which
+// will use the relays of the clan named.
+func makeCall(service, secret, clan string) http.Handler {
 	client := &http.Client{Timeout: 10 * time.Second}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var ask struct {
@@ -69,7 +70,8 @@ func makeCall(service, secret string) http.Handler {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		b, _ := json.Marshal(map[string]int{"minutes": ask.Minutes})
+		b, _ := json.Marshal(map[string]any{"minutes": ask.Minutes,
+			"clan": clan})
 		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
 			service+"/api/issue", bytes.NewReader(b))
 		if err != nil {
@@ -92,16 +94,41 @@ func makeCall(service, secret string) http.Handler {
 	})
 }
 
-// startDoor lets members of the clans served start a call.
-func (s relayServer) startDoor(issue string, l ledger, g *gate) *door {
+// starts is the start pages: one address for each clan served, so that it
+// is known which clan a call is for. The address with no clan in it is the
+// first clan's.
+func (s relayServer) starts(issue string, l ledger, g *gate) http.Handler {
 	clans := strings.Split(s.clans, ",")
-	d := newDoor(clans[0], s.url()+startPath, l, g)
-	d.also = clans[1:]
+	first := s.startDoor(clans[0], startPath, issue, l, g).handler()
+	doors := map[string]http.Handler{}
+	for _, c := range clans {
+		at := "/" + c
+		doors[c] = http.StripPrefix(at,
+			s.startDoor(c, startPath+c+"/", issue, l, g).handler())
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, _, slash := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		switch d, ok := doors[c]; {
+		case !ok:
+			first.ServeHTTP(w, r)
+		case !slash:
+			http.Redirect(w, r, startPath+c+"/", http.StatusFound)
+		default:
+			d.ServeHTTP(w, r)
+		}
+	})
+}
+
+// startDoor lets members of one clan start a call, at this path.
+func (s relayServer) startDoor(clan, path, issue string, l ledger,
+	g *gate,
+) *door {
+	d := newDoor(clan, s.url()+path, l, g)
 	d.page = bytes.Replace(doorPage, []byte("This game is"),
 		[]byte("Starting a call here is"), 1)
 	d.page = bytes.Replace(d.page, []byte("link to the game"),
 		[]byte("link to calls"), 1)
-	calls := makeCall("http://"+callsAt, issue)
+	calls := makeCall("http://"+callsAt, issue, clan)
 	d.inner = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/make":
@@ -130,7 +157,7 @@ func (s relayServer) host(ctx context.Context, turnSecret string) (
 	if err != nil {
 		return part{}, err
 	}
-	d := s.startDoor(issue, rpc{
+	pages := s.starts(issue, rpc{
 		url:    or("KIT_RPC", "https://soroban-testnet.stellar.org"),
 		source: me.payer.Address()}, kitGate())
 	l, err := net.Listen("tcp", startAt)
@@ -142,11 +169,13 @@ func (s relayServer) host(ctx context.Context, turnSecret string) (
 	if err != nil {
 		return part{}, err
 	}
-	srv := &http.Server{Handler: d.handler(),
+	srv := &http.Server{Handler: pages,
 		ReadHeaderTimeout: 5 * time.Second}
 	context.AfterFunc(ctx, func() { srv.Close() })
 	go srv.Serve(l)
-	log.Printf("Members start calls at %s%s — make a gated link for the clan to "+
-		"that address.", s.url(), startPath)
+	for _, c := range strings.Split(s.clans, ",") {
+		log.Printf("Members of %s start calls at %s%s%s/ — make a gated "+
+			"link for the clan to that address.", c, s.url(), startPath, c)
+	}
 	return s.callsProgram(turnSecret, issue), nil
 }
