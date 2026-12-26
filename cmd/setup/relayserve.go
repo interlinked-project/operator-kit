@@ -206,12 +206,9 @@ https://%s:%d {
 			header_down -X-Relay-Home
 		}
 	}
-	handle {
-		respond "relay" 404
-	}
-}
+%s}
 `, s.name, s.port, public, public, relayPath, line,
-		turnPaths, turnAsk)
+		turnPaths, turnAsk, s.rest())
 	for name, text := range map[string]string{
 		"frps.toml": frps, "Caddyfile": web, "members.json": "{}",
 	} {
@@ -220,6 +217,30 @@ https://%s:%d {
 		}
 	}
 	return line, nil
+}
+
+// rest is what the relay answers at any other address: the calls it hosts,
+// when it can, and nothing otherwise.
+func (s relayServer) rest() string {
+	if !hasCalls() {
+		return "\thandle {\n\t\trespond \"relay\" 404\n\t}\n"
+	}
+	return fmt.Sprintf(`	# what this computer hosts, for the clan's page to show
+	handle %s {
+		header Access-Control-Allow-Origin *
+		header Content-Type application/json
+		respond `+"`"+`{"calls":"%s%s"}`+"`"+` 200
+	}
+	redir /start %s
+	handle_path /start/* {
+		reverse_proxy %s
+	}
+	handle {
+		reverse_proxy %s {
+			flush_interval -1
+		}
+	}
+`, hostInfo, s.url(), startPath, startPath, startAt, callsAt)
 }
 
 // lego is the certificate program; it sets the proof through this program.
@@ -271,7 +292,19 @@ func (s relayServer) parts(ctx context.Context) (
 	if err != nil {
 		return nil, "", err
 	}
-	return []part{turn,
+	more := []part{turn}
+	if hasCalls() {
+		secret, err := os.ReadFile(s.at("turn-secret"))
+		if err != nil {
+			return nil, "", err
+		}
+		calls, err := s.host(ctx, string(secret))
+		if err != nil {
+			return nil, "", err
+		}
+		more = append(more, calls)
+	}
+	return append(more, []part{
 		{"relay gate", []string{"gate"}, []string{"ADDR=127.0.0.1:9000",
 			"MEMBERS=" + s.at("members.json"), "RELAY_HOST=" + s.name,
 			"LIST_URL=" + s.list, "CLANS=" + s.clans}},
@@ -279,7 +312,7 @@ func (s relayServer) parts(ctx context.Context) (
 		{"relay https", []string{"caddy", "run", "--adapter", "caddyfile",
 			"--config", s.at("Caddyfile")},
 			[]string{"XDG_DATA_HOME=" + s.at("caddy")}},
-	}, line, nil
+	}...), line, nil
 }
 
 // renew keeps the certificate from running out.

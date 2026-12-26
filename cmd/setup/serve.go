@@ -233,6 +233,13 @@ type part struct {
 }
 
 // parts writes what the programs read and says which to run.
+// kitGate is the service that signs members' passes.
+func kitGate() *gate {
+	return &gate{name: or("KIT_GATE", "https://inl.one/_/gate"),
+		keys: or("KIT_GATE_KEYS",
+			"https://inl.one/_/.well-known/jwks.json")}
+}
+
 func (c *computer) parts(s Settings) ([]part, error) {
 	seed, err := hex.DecodeString(c.storeSeed)
 	if err != nil || len(seed) != 32 {
@@ -281,9 +288,7 @@ func (c *computer) parts(s Settings) ([]part, error) {
 		game = newDoor(s.Clan, public+"/game/", rpc{
 			url:    or("KIT_RPC", "https://soroban-testnet.stellar.org"),
 			source: c.payer.Address()},
-			&gate{name: or("KIT_GATE", "https://inl.one/_/gate"),
-				keys: or("KIT_GATE_KEYS",
-					"https://inl.one/_/.well-known/jwks.json")})
+			kitGate())
 	}
 	c.mu.Lock()
 	c.game = game

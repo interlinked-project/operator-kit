@@ -1,0 +1,152 @@
+package main
+
+// A relay is also a host of calls: it runs the calls service at its own
+// address, and members of the clans it serves start calls there. The links,
+// the page and the relay are all on this computer.
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed start.html
+var startPage []byte
+
+//go:embed start.js
+var startScript []byte
+
+const (
+	callsAt   = "127.0.0.1:9003"
+	startAt   = "127.0.0.1:9002"
+	startPath = "/start/"
+	hostInfo  = "/host-info"
+)
+
+// hasCalls says whether the calls program is here, as it is in the image.
+func hasCalls() bool {
+	_, err := exec.LookPath("calls")
+	return err == nil
+}
+
+// callsProgram is the calls service, making its links for this address.
+func (s relayServer) callsProgram(turnSecret, issue string) part {
+	port := ":" + strconv.Itoa(turnPort)
+	turn := "turn:" + s.name + port + "?transport="
+	var clans []string
+	for _, c := range strings.Split(s.clans, ",") {
+		clans = append(clans, s.list+"/api/v1/clan/"+c+"/info")
+	}
+	return part{"calls", []string{"calls", "serve", "-addr", callsAt,
+		"-data", filepath.ToSlash(s.at("calls")), "-public", s.url(),
+		"-stun", "stun:" + s.name + port,
+		"-turn", turn + "udp," + turn + "tcp",
+		"-clan", strings.Join(clans, ",")},
+		[]string{"CALLS_TURN_SECRET=" + turnSecret,
+			"CALLS_ISSUE_SECRET=" + issue}}
+}
+
+// makeCall asks the calls service for the two links of a new call.
+func makeCall(service, secret string) http.Handler {
+	client := &http.Client{Timeout: 10 * time.Second}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var ask struct {
+			Minutes int `json:"minutes"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).
+			Decode(&ask) != nil || ask.Minutes < 1 || ask.Minutes > 1440 {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		b, _ := json.Marshal(map[string]int{"minutes": ask.Minutes})
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
+			service+"/api/issue", bytes.NewReader(b))
+		if err != nil {
+			http.Error(w, "no call", http.StatusInternalServerError)
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+secret)
+		res, err := client.Do(req)
+		if err != nil || res.StatusCode != http.StatusOK {
+			if err == nil {
+				res.Body.Close()
+			}
+			log.Printf("calls: no links: %v", err)
+			http.Error(w, "calls are not running", http.StatusBadGateway)
+			return
+		}
+		defer res.Body.Close()
+		w.Header().Set("Content-Type", "application/json")
+		io.Copy(w, io.LimitReader(res.Body, 1<<14))
+	})
+}
+
+// startDoor lets members of the clans served start a call.
+func (s relayServer) startDoor(issue string, l ledger, g *gate) *door {
+	clans := strings.Split(s.clans, ",")
+	d := newDoor(clans[0], s.url()+startPath, l, g)
+	d.also = clans[1:]
+	d.page = bytes.Replace(doorPage, []byte("This game is"),
+		[]byte("Starting a call here is"), 1)
+	d.page = bytes.Replace(d.page, []byte("link to the game"),
+		[]byte("link to calls"), 1)
+	calls := makeCall("http://"+callsAt, issue)
+	d.inner = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/make":
+			calls.ServeHTTP(w, r)
+		case r.URL.Path == "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write(startPage)
+		case r.URL.Path == "/start.js":
+			w.Header().Set("Content-Type",
+				"text/javascript; charset=utf-8")
+			w.Write(startScript)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	return d
+}
+
+// host gives the two programs' side of hosting calls: the service to run, and
+// the start page served from here.
+func (s relayServer) host(ctx context.Context, turnSecret string) (
+	part, error,
+) {
+	issue := hex.EncodeToString(random(32))
+	me, err := newComputer(s.data, "")
+	if err != nil {
+		return part{}, err
+	}
+	d := s.startDoor(issue, rpc{
+		url:    or("KIT_RPC", "https://soroban-testnet.stellar.org"),
+		source: me.payer.Address()}, kitGate())
+	l, err := net.Listen("tcp", startAt)
+	// a restart may ask before the last run has let the port go
+	for i := 0; err != nil && i < 10; i++ {
+		time.Sleep(200 * time.Millisecond)
+		l, err = net.Listen("tcp", startAt)
+	}
+	if err != nil {
+		return part{}, err
+	}
+	srv := &http.Server{Handler: d.handler(),
+		ReadHeaderTimeout: 5 * time.Second}
+	context.AfterFunc(ctx, func() { srv.Close() })
+	go srv.Serve(l)
+	log.Printf("Members start calls at %s%s — make a members-only link to "+
+		"that address.", s.url(), startPath)
+	return s.callsProgram(turnSecret, issue), nil
+}

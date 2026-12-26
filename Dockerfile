@@ -5,6 +5,7 @@ ARG CLAN_IMAGE=ghcr.io/interlinked-project/clan:sha-cc202fc
 ARG PAGE_IMAGE=ghcr.io/interlinked-project/clan-fe:sha-56d3bd7
 ARG CMS_IMAGE=ghcr.io/interlinked-project/cms:sha-2e8f867
 ARG RELAY_IMAGE=ghcr.io/interlinked-project/web-relay:sha-53a1f08
+ARG CALLS_IMAGE=ghcr.io/interlinked-project/calls:sha-833a960
 
 # built on the build machine's own processor, for the one asked for
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
@@ -24,6 +25,7 @@ FROM caddy:2 AS caddy
 FROM ${RELAY_IMAGE} AS relay
 FROM ghcr.io/fatedier/frps:v0.71.1 AS frps
 FROM goacme/lego:v4.21.0 AS lego
+FROM ${CALLS_IMAGE} AS calls
 
 FROM ${PAGE_IMAGE}
 USER root
@@ -38,6 +40,8 @@ COPY --from=caddy /usr/bin/caddy /usr/local/bin/
 COPY --from=relay /gate /usr/local/bin/
 COPY --from=frps /usr/bin/frps /usr/local/bin/
 COPY --from=lego /lego /usr/local/bin/
+# calls, for a relay to host
+COPY --from=calls /calls /usr/local/bin/
 COPY --from=build /out/setup /usr/local/bin/
 ENV HOME=/data
 USER 10001

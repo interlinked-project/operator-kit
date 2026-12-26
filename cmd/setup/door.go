@@ -4,6 +4,7 @@ package main
 // nobody else.
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"embed"
@@ -40,10 +41,15 @@ type door struct {
 	// clan is whose members come in, and url the game's public address,
 	// which a pass must be made for
 	clan, url string
-	ledger    ledger
-	gate      *gate
-	secret    []byte
-	now       func() time.Time
+	// also lets in the members of these clans
+	also []string
+	// inner is what members get; nil is the game, and page what others do
+	inner  http.Handler
+	page   []byte
+	ledger ledger
+	gate   *gate
+	secret []byte
+	now    func() time.Time
 
 	mu   sync.Mutex
 	used map[string]time.Time // proofs taken, until they end
@@ -86,7 +92,7 @@ func (d *door) inside(r *http.Request) bool {
 	if d.now().Sub(at) < recheck {
 		return true
 	}
-	ok, err := d.ledger.member(r.Context(), d.clan, p[0])
+	ok, err := d.member(r.Context(), p[0])
 	if err != nil {
 		log.Printf("game: cannot check a member: %v", err)
 		return false
@@ -97,6 +103,21 @@ func (d *door) inside(r *http.Request) bool {
 		d.mu.Unlock()
 	}
 	return ok
+}
+
+// member says whether the ledger has the account in one of the clans.
+func (d *door) member(ctx context.Context, account string) (bool, error) {
+	var failed error
+	for _, clan := range append([]string{d.clan}, d.also...) {
+		ok, err := d.ledger.member(ctx, clan, account)
+		if ok {
+			return true, nil
+		}
+		if err != nil {
+			failed = err
+		}
+	}
+	return false, failed
 }
 
 // take notes a proof as used, and says whether it was new.
@@ -121,14 +142,21 @@ func (d *door) enter(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		c, err = d.gate.open(r.Context(), string(token))
 	}
+	// the pass is for one clan: the one of ours it names
+	clan := d.clan
 	if err == nil {
-		err = c.check(r.Context(), d.ledger, d.gate.name, d.clan, d.url,
-			d.now())
+		for _, one := range append([]string{d.clan}, d.also...) {
+			clan = one
+			if err = c.check(r.Context(), d.ledger, d.gate.name, one,
+				d.url, d.now()); err == nil {
+				break
+			}
+		}
 	}
 	p := c.Proof
 	if err == nil {
 		var member bool
-		member, err = d.ledger.member(r.Context(), d.clan, p.Account)
+		member, err = d.ledger.member(r.Context(), clan, p.Account)
 		if err == nil && !member {
 			err = errors.New("not a member")
 		}
@@ -173,6 +201,15 @@ func (d *door) handler() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /enter", d.enter)
+	mux.HandleFunc("POST /make", func(
+		w http.ResponseWriter, r *http.Request,
+	) {
+		if d.inner == nil || !d.inside(r) {
+			http.Error(w, "members only", http.StatusForbidden)
+			return
+		}
+		d.inner.ServeHTTP(w, r)
+	})
 	mux.HandleFunc("GET /door.js", func(
 		w http.ResponseWriter, _ *http.Request,
 	) {
@@ -180,10 +217,16 @@ func (d *door) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case d.inside(r) && d.inner != nil:
+			d.inner.ServeHTTP(w, r)
 		case d.inside(r):
 			files.ServeHTTP(w, r)
 		case r.URL.Path == "/":
-			send(w, "text/html", doorPage)
+			page := d.page
+			if page == nil {
+				page = doorPage
+			}
+			send(w, "text/html", page)
 		default:
 			http.Error(w, "members only", http.StatusForbidden)
 		}
