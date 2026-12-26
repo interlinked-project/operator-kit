@@ -20,6 +20,8 @@ func relayArgs(args []string) (Settings, error) {
 	f.StringVar(&s.RelayName, "name", "", "the name pointing to this server")
 	f.StringVar(&s.RelayClans, "clan", "",
 		"the clans served, comma separated")
+	f.StringVar(&s.RelayOwner, "owner", "",
+		"the account that may change the clans served, without a restart")
 	f.IntVar(&s.RelayPort, "port", relayPort, "where members reach the relay")
 	if err := f.Parse(args); err != nil {
 		return s, err
@@ -45,6 +47,11 @@ func relayServe(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(),
 		os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if r.owner != "" && hasCalls() {
+		if err = r.follows(); err != nil {
+			return err
+		}
+	}
 	// waiting here, not ending: a restart would ask for the certificate
 	// again at once, and the authority soon refuses for an hour
 	var parts []part
@@ -64,8 +71,12 @@ func relayServe(args []string) error {
 		}
 	}
 	c := &computer{state: map[string]string{}}
-	for _, p := range parts {
-		go c.keep(ctx, p)
+	if r.live != nil {
+		go r.follow(ctx, parts, c.keep)
+	} else {
+		for _, p := range parts {
+			go c.keep(ctx, p)
+		}
 	}
 	log.Printf("Your relay line, to paste on a computer's settings page:"+
 		"\n\n%s\n", line)

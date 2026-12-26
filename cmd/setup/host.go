@@ -44,17 +44,42 @@ func hasCalls() bool {
 func (s relayServer) callsProgram(turnSecret, issue string) part {
 	port := ":" + strconv.Itoa(turnPort)
 	turn := "turn:" + s.name + port + "?transport="
-	var clans []string
-	for _, c := range strings.Split(s.clans, ",") {
-		clans = append(clans, s.list+"/api/v1/clan/"+c+"/info")
-	}
 	return part{"calls", []string{"calls", "serve", "-addr", callsAt,
 		"-data", filepath.ToSlash(s.at("calls")), "-public", s.url(),
 		"-stun", "stun:" + s.name + port,
 		"-turn", turn + "udp," + turn + "tcp",
-		"-clan", strings.Join(clans, ",")},
+		"-clan", s.clanInfo()},
 		[]string{"CALLS_TURN_SECRET=" + turnSecret,
 			"CALLS_ISSUE_SECRET=" + issue}}
+}
+
+// follows lets the owner change who is served, starting from what the last
+// run kept.
+func (s *relayServer) follows() error {
+	me, err := newComputer(s.data, "")
+	if err != nil {
+		return err
+	}
+	ledger := rpc{
+		url:    or("KIT_RPC", "https://soroban-testnet.stellar.org"),
+		source: me.payer.Address()}
+	owner, name := s.owner, s.name
+	register := or("KIT_REGISTER", registerID)
+	s.live = newLive(owner, s.url(), s.clans, s.at("serving.json"),
+		func(ctx context.Context) ([]byte, error) {
+			return ledger.offer(ctx, register, owner, name)
+		})
+	_, s.clans = s.live.now()
+	return nil
+}
+
+// clanInfo is where the clans served are read from.
+func (s relayServer) clanInfo() string {
+	var out []string
+	for _, c := range strings.Split(s.clans, ",") {
+		out = append(out, s.list+"/api/v1/clan/"+c+"/info")
+	}
+	return strings.Join(out, ",")
 }
 
 // makeCall asks the calls service for the two links of a new call, which
@@ -157,9 +182,21 @@ func (s relayServer) host(ctx context.Context, turnSecret string) (
 	if err != nil {
 		return part{}, err
 	}
-	pages := s.starts(issue, rpc{
+	ledger := rpc{
 		url:    or("KIT_RPC", "https://soroban-testnet.stellar.org"),
-		source: me.payer.Address()}, kitGate())
+		source: me.payer.Address()}
+	gate := kitGate()
+	var pages http.Handler
+	if s.live == nil {
+		pages = s.starts(issue, ledger, gate)
+	} else {
+		s.live.serve(func(clans string) http.Handler {
+			with := s
+			with.clans = clans
+			return with.starts(issue, ledger, gate)
+		})
+		pages = s.live
+	}
 	l, err := net.Listen("tcp", startAt)
 	// a restart may ask before the last run has let the port go
 	for i := 0; err != nil && i < 10; i++ {

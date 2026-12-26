@@ -46,6 +46,8 @@ type Settings struct {
 	// RelayClans are the clans whose computers the relay lets in; empty:
 	// this computer's clan.
 	RelayClans string `json:"relay_clans"`
+	// RelayOwner is the account that may change the clans served.
+	RelayOwner string `json:"relay_owner,omitempty"`
 	// Past is the operator to copy the clan's history from; empty: none.
 	Past string `json:"past"`
 	// From is the first ledger to read, for a new copy.

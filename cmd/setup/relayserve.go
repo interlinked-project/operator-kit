@@ -32,6 +32,9 @@ type relayServer struct {
 	// clans are the only ones let in, comma separated
 	clans         string
 	port, control int
+	// owner is who may change the clans served; live is nil without one
+	owner string
+	live  *live
 }
 
 var (
@@ -45,7 +48,7 @@ const relayPort = 443
 func relayKit(data string, s Settings) (relayServer, error) {
 	r := relayServer{data: filepath.Join(data, "relay"), name: s.RelayName,
 		address: s.RelayName, port: s.RelayPort, control: 7000,
-		list: "https://clan.inl.one"}
+		list: "https://clan.inl.one", owner: s.RelayOwner}
 	if r.port == 0 {
 		r.port = relayPort
 	}
@@ -62,6 +65,10 @@ func relayKit(data string, s Settings) (relayServer, error) {
 		}
 	}
 	r.clans = strings.Join(clans, ",")
+	if r.owner != "" && !clanAddress.MatchString(r.owner) {
+		return r, errors.New("the owner's account starts with C and has " +
+			"56 characters")
+	}
 	switch {
 	case r.clans == "":
 		return r, errors.New("name the clans the relay serves")
@@ -225,13 +232,24 @@ func (s relayServer) rest() string {
 	if !hasCalls() {
 		return "\thandle {\n\t\trespond \"relay\" 404\n\t}\n"
 	}
-	return fmt.Sprintf(`	# what this computer hosts, for the clan's page to show
-	handle %s {
+	info := fmt.Sprintf(`	handle %s {
 		header Access-Control-Allow-Origin *
 		header Content-Type application/json
 		respond `+"`"+`{"calls":"%s%s"}`+"`"+` 200
 	}
-	redir /start %s
+`, hostInfo, s.url(), startPath)
+	if s.owner != "" {
+		// the owner changes what is served, so it is asked for each time
+		info = fmt.Sprintf(`	handle %s {
+		reverse_proxy %s
+	}
+	handle %s {
+		reverse_proxy %s
+	}
+`, hostInfo, startAt, hostSetting, startAt)
+	}
+	return fmt.Sprintf(`	# what this computer hosts, for the clan's page to show
+%s	redir /start %s
 	handle_path /start/* {
 		reverse_proxy %s
 	}
@@ -240,7 +258,7 @@ func (s relayServer) rest() string {
 			flush_interval -1
 		}
 	}
-`, hostInfo, s.url(), startPath, startPath, startAt, callsAt)
+`, info, startPath, startAt, callsAt)
 }
 
 // lego is the certificate program; it sets the proof through this program.
