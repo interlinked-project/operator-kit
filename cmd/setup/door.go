@@ -4,6 +4,7 @@ package main
 // nobody else.
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -14,6 +15,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -136,18 +138,58 @@ func (d *door) take(entry string) bool {
 	return true
 }
 
-func (d *door) enter(w http.ResponseWriter, r *http.Request) {
-	var c claims
-	token, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
-	if err == nil {
-		c, err = d.gate.open(r.Context(), string(token))
+// ours says whether the clan is one of those let in.
+func (d *door) ours(clan string) bool {
+	return clan == d.clan || slices.Contains(d.also, clan)
+}
+
+// proven lets in the account of a members-only link's proof.
+func (d *door) proven(ctx context.Context, text string) (string, error) {
+	p, err := readProof(text)
+	if err != nil {
+		return "", err
 	}
+	if !d.ours(p.Clan) {
+		return "", errors.New("a proof for another clan")
+	}
+	if err = p.check(ctx, d.ledger, d.url, d.now()); err != nil {
+		return "", err
+	}
+	if !d.take(p.Entry) {
+		return "", errors.New("the approval was used already")
+	}
+	return p.Account, nil
+}
+
+func (d *door) enter(w http.ResponseWriter, r *http.Request) {
+	token, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
+	var account string
+	switch {
+	case err != nil:
+	case bytes.Count(token, []byte(".")) == 2:
+		account, err = d.passed(r.Context(), string(token))
+	default:
+		account, err = d.proven(r.Context(), string(token))
+	}
+	if err != nil {
+		log.Printf("door: refused: %v", err)
+		http.Error(w, "refused", http.StatusForbidden)
+		return
+	}
+	d.let(w, account)
+}
+
+// passed lets in the account of a pass the gate signed.
+func (d *door) passed(ctx context.Context, token string) (string, error) {
+	var c claims
+	var err error
+	c, err = d.gate.open(ctx, token)
 	// the pass is for one clan: the one of ours it names
 	clan := d.clan
 	if err == nil {
 		for _, one := range append([]string{d.clan}, d.also...) {
 			clan = one
-			if err = c.check(r.Context(), d.ledger, d.gate.name, one,
+			if err = c.check(ctx, d.ledger, d.gate.name, one,
 				d.url, d.now()); err == nil {
 				break
 			}
@@ -156,7 +198,7 @@ func (d *door) enter(w http.ResponseWriter, r *http.Request) {
 	p := c.Proof
 	if err == nil {
 		var member bool
-		member, err = d.ledger.member(r.Context(), clan, p.Account)
+		member, err = d.ledger.member(ctx, clan, p.Account)
 		if err == nil && !member {
 			err = errors.New("not a member")
 		}
@@ -164,15 +206,15 @@ func (d *door) enter(w http.ResponseWriter, r *http.Request) {
 	if err == nil && !d.take(p.Entry) {
 		err = errors.New("the approval was used already")
 	}
-	if err != nil {
-		log.Printf("game: refused: %v", err)
-		http.Error(w, "refused", http.StatusForbidden)
-		return
-	}
+	return p.Account, err
+}
+
+// let gives the account its visit.
+func (d *door) let(w http.ResponseWriter, account string) {
 	end := d.now().Add(visit)
-	what := p.Account + "." + strconv.FormatInt(end.Unix(), 10)
+	what := account + "." + strconv.FormatInt(end.Unix(), 10)
 	d.mu.Lock()
-	d.seen[p.Account] = d.now()
+	d.seen[account] = d.now()
 	d.mu.Unlock()
 	path := "/"
 	if _, after, ok := strings.Cut(d.url, "://"); ok {

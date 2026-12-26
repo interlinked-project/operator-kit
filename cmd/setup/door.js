@@ -1,6 +1,7 @@
 // Back from inl.one with a pass after the #: hand it to this computer.
 (async () => {
-  const found = /^#inl_pass=([\w.-]+)$/.exec(location.hash);
+  const found = /^#(?:inl_pass|member)=([\w.=+\/-]+)$/
+    .exec(location.hash);
   if (!found) return;
   // the pass is kept out of the address bar and the history
   history.replaceState(null, "", location.pathname);
