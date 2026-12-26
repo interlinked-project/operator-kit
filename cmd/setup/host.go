@@ -146,7 +146,7 @@ func (s relayServer) host(ctx context.Context, turnSecret string) (
 		ReadHeaderTimeout: 5 * time.Second}
 	context.AfterFunc(ctx, func() { srv.Close() })
 	go srv.Serve(l)
-	log.Printf("Members start calls at %s%s — make a members-only link to "+
+	log.Printf("Members start calls at %s%s — make a gated link for the clan to "+
 		"that address.", s.url(), startPath)
 	return s.callsProgram(turnSecret, issue), nil
 }

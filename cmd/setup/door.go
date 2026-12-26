@@ -4,7 +4,6 @@ package main
 // nobody else.
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -15,7 +14,6 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -138,38 +136,11 @@ func (d *door) take(entry string) bool {
 	return true
 }
 
-// ours says whether the clan is one of those let in.
-func (d *door) ours(clan string) bool {
-	return clan == d.clan || slices.Contains(d.also, clan)
-}
-
-// proven lets in the account of a members-only link's proof.
-func (d *door) proven(ctx context.Context, text string) (string, error) {
-	p, err := readProof(text)
-	if err != nil {
-		return "", err
-	}
-	if !d.ours(p.Clan) {
-		return "", errors.New("a proof for another clan")
-	}
-	if err = p.check(ctx, d.ledger, d.url, d.now()); err != nil {
-		return "", err
-	}
-	if !d.take(p.Entry) {
-		return "", errors.New("the approval was used already")
-	}
-	return p.Account, nil
-}
-
 func (d *door) enter(w http.ResponseWriter, r *http.Request) {
 	token, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
 	var account string
-	switch {
-	case err != nil:
-	case bytes.Count(token, []byte(".")) == 2:
+	if err == nil {
 		account, err = d.passed(r.Context(), string(token))
-	default:
-		account, err = d.proven(r.Context(), string(token))
 	}
 	if err != nil {
 		log.Printf("door: refused: %v", err)

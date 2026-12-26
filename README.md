@@ -53,7 +53,7 @@ publish `-p 9443:443` and proxy to it. For another public port than 443,
 change both numbers in `-p` and add `-port`.
 
 It also hosts calls: members of the clans it serves start one at `/start/`
-through a members-only link to that address. It is also a relay for calls
+through a gated link to that address. It is also a relay for calls
 (ports 3478 and 49160 to 49199). A calls service that is given the clan finds
 it by itself, once the relay is on the clan's list.
 
