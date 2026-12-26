@@ -66,3 +66,27 @@ func TestTheOwnerChangesWhoIsServed(t *testing.T) {
 		t.Fatal(p.args, g.env)
 	}
 }
+
+func TestOnlyAClanThatVotedAsksToJoin(t *testing.T) {
+	voted := "C" + strings.Repeat("B", 55)
+	other := "C" + strings.Repeat("D", 55)
+	file := filepath.Join(t.TempDir(), "serving.json")
+	l := newLive("Cowner", "https://r.example.org", doorClan, file, nil)
+	l.voted = func(_ context.Context, c string) (bool, error) {
+		return c == voted, nil
+	}
+	ask := func(clan string) int {
+		l.heard = time.Time{}
+		w := httptest.NewRecorder()
+		l.ServeHTTP(w, httptest.NewRequest("POST", hostAsk,
+			strings.NewReader(clan)))
+		return w.Code
+	}
+	if ask(other) != 403 || ask("x") != 400 || ask(voted) != 204 {
+		t.Fatal(l.waiting())
+	}
+	again := newLive("Cowner", "https://r.example.org", doorClan, file, nil)
+	if got := again.waiting(); len(got) != 1 || got[0] != voted {
+		t.Fatal(got)
+	}
+}

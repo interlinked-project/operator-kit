@@ -246,7 +246,10 @@ func (s relayServer) rest() string {
 	handle %s {
 		reverse_proxy %s
 	}
-`, hostInfo, startAt, hostSetting, startAt)
+	handle %s {
+		reverse_proxy %s
+	}
+`, hostInfo, startAt, hostSetting, startAt, hostAsk, startAt)
 	}
 	return fmt.Sprintf(`	# what this computer hosts, for the clan's page to show
 %s	redir /start %s

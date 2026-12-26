@@ -69,6 +69,9 @@ func (s *relayServer) follows() error {
 		func(ctx context.Context) ([]byte, error) {
 			return ledger.offer(ctx, register, owner, name)
 		})
+	s.live.voted = func(ctx context.Context, clan string) (bool, error) {
+		return ledger.hosted(ctx, clan, owner, name)
+	}
 	_, s.clans = s.live.now()
 	return nil
 }

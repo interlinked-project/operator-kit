@@ -24,6 +24,9 @@ import (
 
 const (
 	hostSetting = "/host-setting"
+	hostAsk     = "/host-ask"
+	// the most clans kept waiting for the owner's answer
+	maxAsking = 32
 	// the register of hosts and apps on the test network
 	registerID = "CD7E2C4ZMVHK6U3ERJTTR73XBL3FHA3SH5QOOA2VBV75FRNXYWBVPM3E"
 	// the most clans, as many as the calls program reads
@@ -80,12 +83,18 @@ type live struct {
 	offer func(context.Context) ([]byte, error)
 	// changed hears that the clans served are others now
 	changed chan struct{}
+	// voted says whether the clan voted to use this relay
+	voted func(ctx context.Context, clan string) (bool, error)
 
 	mu          sync.Mutex
 	mode, clans string
 	pages       http.Handler
 	build       func(clans string) http.Handler
 	asked       time.Time
+	// asking are the clans that voted for this relay and wait; heard is
+	// when the ledger was last read for one
+	asking []string
+	heard  time.Time
 }
 
 // newLive starts from the document kept by an earlier run, if there is one.
@@ -103,7 +112,62 @@ func newLive(owner, name, started, file string,
 			l.mode, l.clans = mode, clans
 		}
 	}
+	if b, err := os.ReadFile(l.askingFile()); err == nil {
+		json.Unmarshal(b, &l.asking)
+	}
 	return l
+}
+
+// askingFile keeps the clans waiting; losing it only means they ask again.
+func (l *live) askingFile() string { return l.file + ".asking" }
+
+// waiting are the clans that asked and are not served.
+func (l *live) waiting() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := []string{}
+	for _, c := range l.asking {
+		if !strings.Contains(l.clans, c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// ask notes a clan that voted for this relay, as the ledger shows it.
+func (l *live) ask(ctx context.Context, clan string) (int, error) {
+	if !clanAddress.MatchString(clan) {
+		return http.StatusBadRequest, errors.New("not a clan's address")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if strings.Contains(l.clans, clan) || slices.Contains(l.asking, clan) {
+		return http.StatusNoContent, nil
+	}
+	if time.Since(l.heard) < askEvery {
+		return http.StatusTooManyRequests, errors.New("try again shortly")
+	}
+	l.heard = time.Now()
+	ok, err := l.voted(ctx, clan)
+	if err != nil {
+		log.Printf("the clan cannot be read: %v", err)
+		return http.StatusBadGateway, errors.New("the clan cannot be read")
+	}
+	if !ok {
+		return http.StatusForbidden, errors.New("that clan has not voted " +
+			"to use this relay")
+	}
+	// the oldest gives way, so that strangers cannot shut the list
+	l.asking = append(l.asking, clan)
+	if len(l.asking) > maxAsking {
+		l.asking = l.asking[1:]
+	}
+	b, _ := json.Marshal(l.asking)
+	if err := write(l.askingFile(), string(b)); err != nil {
+		log.Printf("cannot keep the clans waiting: %v", err)
+	}
+	log.Printf("The clan %s asks to use this relay.", clan)
+	return http.StatusNoContent, nil
 }
 
 func (l *live) now() (mode, clans string) {
@@ -160,7 +224,7 @@ func (l *live) take(ctx context.Context, doc []byte) (int, error) {
 
 func (l *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
-	case hostInfo, hostSetting:
+	case hostInfo, hostSetting, hostAsk:
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Cache-Control", "no-store")
 	default:
@@ -176,7 +240,20 @@ func (l *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"calls": l.name + startPath, "owner": l.owner, "mode": mode,
-			"clans": strings.Split(clans, ",")})
+			"clans":  strings.Split(clans, ","),
+			"asking": l.waiting()})
+	case r.URL.Path == hostAsk && r.Method == http.MethodPost:
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 100))
+		if err != nil {
+			http.Error(w, "too long", http.StatusRequestEntityTooLarge)
+			return
+		}
+		code, err := l.ask(r.Context(), strings.TrimSpace(string(body)))
+		if err != nil {
+			http.Error(w, err.Error(), code)
+			return
+		}
+		w.WriteHeader(code)
 	case r.URL.Path == hostSetting && r.Method == http.MethodPost:
 		// a plain text body, so a page elsewhere needs no preflight
 		doc, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
@@ -254,6 +331,63 @@ func (s relayServer) follow(ctx context.Context, parts []part,
 			start()
 		}
 	}
+}
+
+// hosted says whether the clan recorded, by a vote, that this owner runs
+// this app for it.
+func (r rpc) hosted(ctx context.Context, clan, owner, app string) (
+	bool, error,
+) {
+	at, err := contractAddress(clan)
+	if err != nil {
+		return false, err
+	}
+	v, err := r.simulate(ctx, xdr.InvokeContractArgs{
+		ContractAddress: at, FunctionName: "hosted",
+	}, nil)
+	if err != nil {
+		return false, err
+	}
+	return records(v, owner, app)
+}
+
+// records looks for the agreement in the clan's list of them.
+func records(v xdr.ScVal, owner, app string) (bool, error) {
+	list, ok := v.GetVec()
+	if !ok || list == nil {
+		return false, errors.New("the clan gave no list")
+	}
+	who, err := contractAddress(owner)
+	if err != nil {
+		return false, err
+	}
+	want, err := xdr.MarshalBase64(who)
+	if err != nil {
+		return false, err
+	}
+	for _, one := range *list {
+		m, ok := one.GetMap()
+		if !ok || m == nil {
+			continue
+		}
+		var host, name bool
+		for _, e := range *m {
+			switch key, _ := e.Key.GetSym(); key {
+			case "host":
+				if a, ok := e.Val.GetAddress(); ok {
+					got, err := xdr.MarshalBase64(a)
+					host = err == nil && got == want
+				}
+			case "app":
+				s, ok := e.Val.GetStr()
+				name = ok && string(s) == app
+			}
+		}
+		if host && name {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // offer reads the fingerprint of the host's offer that the owner put in the
