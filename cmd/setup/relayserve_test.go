@@ -75,7 +75,7 @@ func TestTheRelaySettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.port != 9443 {
+	if r.port != 443 {
 		t.Fatal(r.port)
 	}
 	// its own clan when none is written, and never anyone's

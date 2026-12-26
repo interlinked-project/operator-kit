@@ -40,7 +40,7 @@ var (
 
 // relayKit is the relay the settings ask for.
 // relayPort is where members reach a relay unless another port is chosen.
-const relayPort = 9443
+const relayPort = 443
 
 func relayKit(data string, s Settings) (relayServer, error) {
 	r := relayServer{data: filepath.Join(data, "relay"), name: s.RelayName,

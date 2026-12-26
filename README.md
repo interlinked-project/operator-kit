@@ -41,19 +41,21 @@ Then run one command on the server, with its address in place of
 `SERVER_ADDRESS`:
 
 ```sh
-docker run --pull always -d --name clan-relay --restart unless-stopped -v clan-relay:/data -p 9443:9443 -p 7000:7000 -p 3478:3478 -p 3478:3478/udp -p 49160-49199:49160-49199/udp -p SERVER_ADDRESS:53:53/udp -p SERVER_ADDRESS:53:53 ghcr.io/interlinked-project/operator-kit:main setup relay -name relay.example.org -clan C...
+docker run --pull always -d --name clan-relay --restart unless-stopped -v clan-relay:/data -p 443:443 -p 7000:7000 -p 3478:3478 -p 3478:3478/udp -p 49160-49199:49160-49199/udp -p SERVER_ADDRESS:53:53/udp -p SERVER_ADDRESS:53:53 ghcr.io/interlinked-project/operator-kit:main setup relay -name relay.example.org -clan C...
 ```
 
-`docker logs clan-relay` shows a link that puts the relay on the clan's
-list by one vote. Computers of the clan then find it by themselves. It also
-shows the relay line; other computers paste it under
-"through a relay". The relay serves only the clans given. Whoever runs a
-relay can read what passes through it. For another port than 9443, change
-both numbers in `-p` and add `-port`.
+`docker logs clan-relay` shows a link that puts the relay on the clan's list
+by one vote. Computers of the clan then find it by themselves. It also shows
+the relay line; other computers paste it under "through a relay". The relay
+serves only the clans given. Whoever runs a relay can read what passes through
+it. If another web server holds 443, have it pass this name to the relay:
+publish `-p 9443:443` and proxy to it. For another public port than 443,
+change both numbers in `-p` and add `-port`.
 
-It also hosts calls: members of the clans it serves start one at `/start/` through a members-only link to that address. It is also a relay for calls (ports 3478 and 49160 to 49199). A calls service
-that is given the clan finds it by itself, once the relay is on the clan's
-list.
+It also hosts calls: members of the clans it serves start one at `/start/`
+through a members-only link to that address. It is also a relay for calls
+(ports 3478 and 49160 to 49199). A calls service that is given the clan finds
+it by itself, once the relay is on the clan's list.
 
 ### Set it up
 
