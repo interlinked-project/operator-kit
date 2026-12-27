@@ -1,8 +1,9 @@
 package main
 
-// A relay is also a host of calls: it runs the calls service at its own
-// address, and members of the clans it serves start calls there. The links,
-// the page and the relay are all on this computer.
+// A relay whose owner switches hosting on is also a host of calls: it runs
+// the calls service at its own address, and members of the clans it serves
+// start calls there. The links, the page and the relay are all on this
+// computer.
 
 import (
 	"bytes"
@@ -189,17 +190,11 @@ func (s relayServer) host(ctx context.Context, turnSecret string) (
 		url:    or("KIT_RPC", "https://soroban-testnet.stellar.org"),
 		source: me.payer.Address()}
 	gate := kitGate()
-	var pages http.Handler
-	if s.live == nil {
-		pages = s.starts(issue, ledger, gate)
-	} else {
-		s.live.serve(func(clans string) http.Handler {
-			with := s
-			with.clans = clans
-			return with.starts(issue, ledger, gate)
-		})
-		pages = s.live
-	}
+	s.live.serve(func(clans string) http.Handler {
+		with := s
+		with.clans = clans
+		return with.starts(issue, ledger, gate)
+	})
 	l, err := net.Listen("tcp", startAt)
 	// a restart may ask before the last run has let the port go
 	for i := 0; err != nil && i < 10; i++ {
@@ -209,13 +204,22 @@ func (s relayServer) host(ctx context.Context, turnSecret string) (
 	if err != nil {
 		return part{}, err
 	}
-	srv := &http.Server{Handler: pages,
+	srv := &http.Server{Handler: s.live,
 		ReadHeaderTimeout: 5 * time.Second}
 	context.AfterFunc(ctx, func() { srv.Close() })
 	go srv.Serve(l)
+	s.sayStarts()
+	return s.callsProgram(turnSecret, issue), nil
+}
+
+// sayStarts tells where calls are started, while they are hosted here.
+func (s relayServer) sayStarts() {
+	if !s.live.hosts() {
+		log.Print("Relaying only: the owner has not switched on hosting calls.")
+		return
+	}
 	for _, c := range strings.Split(s.clans, ",") {
 		log.Printf("Members of %s start calls at %s%s%s/ — make a gated "+
 			"link for the clan to that address.", c, s.url(), startPath, c)
 	}
-	return s.callsProgram(turnSecret, issue), nil
 }

@@ -52,7 +52,9 @@ it. If another web server holds 443, have it pass this name to the relay:
 publish `-p 9443:443` and proxy to it. For another public port than 443,
 change both numbers in `-p` and add `-port`.
 
-It also hosts calls, through a gated link to a start page. Each clan has its
+A relay only relays. To have it also host calls, start it with `-owner C...`
+(your account); then, on the clan's page, open the relay and switch on "Hosts
+calls for clans". Members start a call through a gated link to a start page. Each clan has its
 own, `/start/C.../` with the clan's address (`/start/` alone is the first
 clan's), and a call uses only that clan's relays. The computer is also a relay
 for calls (ports 3478 and 49160 to 49199). A calls service that is given the

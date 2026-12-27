@@ -226,21 +226,13 @@ https://%s:%d {
 	return line, nil
 }
 
-// rest is what the relay answers at any other address: the calls it hosts,
-// when it can, and nothing otherwise.
+// rest is what the relay answers at any other address: what its owner has
+// it say and host, and nothing when it has no owner.
 func (s relayServer) rest() string {
-	if !hasCalls() {
+	if s.live == nil {
 		return "\thandle {\n\t\trespond \"relay\" 404\n\t}\n"
 	}
 	info := fmt.Sprintf(`	handle %s {
-		header Access-Control-Allow-Origin *
-		header Content-Type application/json
-		respond `+"`"+`{"calls":"%s%s"}`+"`"+` 200
-	}
-`, hostInfo, s.url(), startPath)
-	if s.owner != "" {
-		// the owner changes what is served, so it is asked for each time
-		info = fmt.Sprintf(`	handle %s {
 		reverse_proxy %s
 	}
 	handle %s {
@@ -250,7 +242,6 @@ func (s relayServer) rest() string {
 		reverse_proxy %s
 	}
 `, hostInfo, startAt, hostSetting, startAt, hostAsk, startAt)
-	}
 	return fmt.Sprintf(`	# what this computer hosts, for the clan's page to show
 %s	redir /start %s
 	handle_path /start/* {
@@ -314,7 +305,8 @@ func (s relayServer) parts(ctx context.Context) (
 		return nil, "", err
 	}
 	more := []part{turn}
-	if hasCalls() {
+	// only a relay with an owner has a switch for hosting
+	if s.live != nil {
 		secret, err := os.ReadFile(s.at("turn-secret"))
 		if err != nil {
 			return nil, "", err

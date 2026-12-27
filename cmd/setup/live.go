@@ -1,6 +1,8 @@
 package main
 
-// Who the relay serves, set by its owner without a restart. The owner signs
+// Who the relay serves, and whether it also hosts calls for them, set by
+// its owner without a restart. Relaying is what a relay does; hosting is off
+// until the owner switches it on. The owner signs
 // the fingerprint of a short document into the public register; the relay
 // takes a document only when its fingerprint is the one there, so it needs no
 // password.
@@ -37,9 +39,16 @@ const (
 
 // setting is the part of the owner's document the relay acts on.
 type setting struct {
-	V     int      `json:"v"`
-	Mode  string   `json:"mode"`
-	Clans []string `json:"clans"`
+	V      int      `json:"v"`
+	Serves []string `json:"serves"`
+	Mode   string   `json:"mode"`
+	Clans  []string `json:"clans"`
+}
+
+// hostsCalls says whether a document switches hosting on.
+func hostsCalls(doc []byte) bool {
+	var s setting
+	return json.Unmarshal(doc, &s) == nil && slices.Contains(s.Serves, "calls")
 }
 
 // served is the clans a document asks for, out of those the start command
@@ -88,6 +97,7 @@ type live struct {
 
 	mu          sync.Mutex
 	mode, clans string
+	hosting     bool
 	pages       http.Handler
 	build       func(clans string) http.Handler
 	asked       time.Time
@@ -110,6 +120,7 @@ func newLive(owner, name, started, file string,
 	if doc, err := os.ReadFile(file); err == nil {
 		if mode, clans, err := served(doc, started); err == nil {
 			l.mode, l.clans = mode, clans
+			l.hosting = hostsCalls(doc)
 		}
 	}
 	if b, err := os.ReadFile(l.askingFile()); err == nil {
@@ -176,6 +187,13 @@ func (l *live) now() (mode, clans string) {
 	return l.mode, l.clans
 }
 
+// hosts says whether the owner switched hosting on.
+func (l *live) hosts() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.hosting
+}
+
 // serve gives the start pages for the clans served, made by build.
 func (l *live) serve(build func(clans string) http.Handler) {
 	l.mu.Lock()
@@ -209,8 +227,8 @@ func (l *live) take(ctx context.Context, doc []byte) (int, error) {
 		return http.StatusInternalServerError, errors.New("cannot keep it")
 	}
 	l.mode = mode
-	if clans != l.clans {
-		l.clans = clans
+	if hosting := hostsCalls(doc); clans != l.clans || hosting != l.hosting {
+		l.clans, l.hosting = clans, hosting
 		if l.build != nil {
 			l.pages = l.build(clans)
 		}
@@ -229,8 +247,12 @@ func (l *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 	default:
 		l.mu.Lock()
-		pages := l.pages
+		pages, hosting := l.pages, l.hosting
 		l.mu.Unlock()
+		if !hosting {
+			http.Error(w, "relay", http.StatusNotFound)
+			return
+		}
 		pages.ServeHTTP(w, r)
 		return
 	}
@@ -238,10 +260,13 @@ func (l *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == hostInfo && r.Method == http.MethodGet:
 		mode, clans := l.now()
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"calls": l.name + startPath, "owner": l.owner, "mode": mode,
+		info := map[string]any{"owner": l.owner, "mode": mode,
 			"clans":  strings.Split(clans, ","),
-			"asking": l.waiting()})
+			"asking": l.waiting(), "hosting": l.hosts()}
+		if info["hosting"] == true {
+			info["calls"] = l.name + startPath
+		}
+		json.NewEncoder(w).Encode(info)
 	case r.URL.Path == hostAsk && r.Method == http.MethodPost:
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 100))
 		if err != nil {
@@ -302,7 +327,7 @@ func (s relayServer) follow(ctx context.Context, parts []part,
 		var run context.Context
 		run, stop = context.WithCancel(ctx)
 		for _, p := range parts {
-			if p.name == "calls" || p.name == "relay gate" {
+			if p.name == "relay gate" || p.name == "calls" && s.live.hosts() {
 				p := s.withClans(p)
 				wg.Add(1)
 				go func() {
@@ -327,7 +352,9 @@ func (s relayServer) follow(ctx context.Context, parts []part,
 			stop()
 			wg.Wait()
 			_, s.clans = s.live.now()
-			log.Printf("Serving %s now.", s.clans)
+			log.Printf("Serving %s now; hosting calls: %v.", s.clans,
+				s.live.hosts())
+			s.sayStarts()
 			start()
 		}
 	}
