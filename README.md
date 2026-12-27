@@ -53,8 +53,8 @@ publish `-p 9443:443` and proxy to it. For another public port than 443,
 change both numbers in `-p` and add `-port`.
 
 A relay only relays. To have it also host calls, start it with `-owner C...`
-(your account); then, on the clan's page, open the relay and switch on "Hosts
-calls for clans". Members start a call through a gated link to a start page. Each clan has its
+(your account); then switch on hosting calls, and name the clans it is for, on
+the clan's Hosting page. The clans hosted for need not be the clans relayed. Members start a call through a gated link to a start page. Each clan has its
 own, `/start/C.../` with the clan's address (`/start/` alone is the first
 clan's), and a call uses only that clan's relays. The computer is also a relay
 for calls (ports 3478 and 49160 to 49199). A calls service that is given the
@@ -83,15 +83,6 @@ of your way again.
 docker rm -f clan-operator
 docker pull ghcr.io/interlinked-project/operator-kit:main
 ```
-
-### A game for members
-
-Tick **Run the game for members** on the settings page. The computer then
-serves a brick game at its address plus `/game/`, to members of the clan
-only. A founder of the clan makes a gated link on account.inl.one, for the
-clan's members, to that address. A member opens the link and approves with
-their passkey; the computer checks the pass and the approval on the ledger.
-Nothing is saved.
 
 ### Separate containers instead
 

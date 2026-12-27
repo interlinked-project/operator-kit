@@ -1,9 +1,9 @@
 package main
 
-// A relay whose owner switches hosting on is also a host of calls: it runs
-// the calls service at its own address, and members of the clans it serves
-// start calls there. The links, the page and the relay are all on this
-// computer.
+// Hosting, the layer above the relay: where its owner switches it on, this
+// computer runs the calls service at its own address, and members of the
+// clans it hosts for start calls there. The links, the page and the relay are
+// all on this computer.
 
 import (
 	"bytes"
@@ -49,7 +49,7 @@ func (s relayServer) callsProgram(turnSecret, issue string) part {
 		"-data", filepath.ToSlash(s.at("calls")), "-public", s.url(),
 		"-stun", "stun:" + s.name + port,
 		"-turn", turn + "udp," + turn + "tcp",
-		"-clan", s.clanInfo()},
+		"-clan", s.clanInfo(s.hosted)},
 		[]string{"CALLS_TURN_SECRET=" + turnSecret,
 			"CALLS_ISSUE_SECRET=" + issue}}
 }
@@ -64,23 +64,24 @@ func (s *relayServer) follows() error {
 	ledger := rpc{
 		url:    or("KIT_RPC", "https://soroban-testnet.stellar.org"),
 		source: me.payer.Address()}
-	owner, name := s.owner, s.name
+	owner := s.owner
 	register := or("KIT_REGISTER", registerID)
 	s.live = newLive(owner, s.url(), s.clans, s.at("serving.json"),
-		func(ctx context.Context) ([]byte, error) {
-			return ledger.offer(ctx, register, owner, name)
+		func(ctx context.Context, row string) ([]byte, error) {
+			return ledger.offer(ctx, register, owner, row)
 		})
-	s.live.voted = func(ctx context.Context, clan string) (bool, error) {
-		return ledger.hosted(ctx, clan, owner, name)
+	s.live.voted = func(ctx context.Context, clan, row string) (bool, error) {
+		return ledger.hosted(ctx, clan, owner, row)
 	}
 	_, s.clans = s.live.now()
+	_, s.hosted = s.live.hosts()
 	return nil
 }
 
 // clanInfo is where the clans served are read from.
-func (s relayServer) clanInfo() string {
+func (s relayServer) clanInfo(clans string) string {
 	var out []string
-	for _, c := range strings.Split(s.clans, ",") {
+	for _, c := range strings.Split(clans, ",") {
 		out = append(out, s.list+"/api/v1/clan/"+c+"/info")
 	}
 	return strings.Join(out, ",")
@@ -153,10 +154,6 @@ func (s relayServer) startDoor(clan, path, issue string, l ledger,
 	g *gate,
 ) *door {
 	d := newDoor(clan, s.url()+path, l, g)
-	d.page = bytes.Replace(doorPage, []byte("This game is"),
-		[]byte("Starting a call here is"), 1)
-	d.page = bytes.Replace(d.page, []byte("link to the game"),
-		[]byte("link to calls"), 1)
 	calls := makeCall("http://"+callsAt, issue, clan)
 	d.inner = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -214,11 +211,12 @@ func (s relayServer) host(ctx context.Context, turnSecret string) (
 
 // sayStarts tells where calls are started, while they are hosted here.
 func (s relayServer) sayStarts() {
-	if !s.live.hosts() {
+	on, clans := s.live.hosts()
+	if !on {
 		log.Print("Relaying only: the owner has not switched on hosting calls.")
 		return
 	}
-	for _, c := range strings.Split(s.clans, ",") {
+	for _, c := range strings.Split(clans, ",") {
 		log.Printf("Members of %s start calls at %s%s%s/ — make a gated "+
 			"link for the clan to that address.", c, s.url(), startPath, c)
 	}

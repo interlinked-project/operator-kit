@@ -55,9 +55,6 @@ type Settings struct {
 	// CMS is a contract of the distributed CMS to serve, read only; empty:
 	// this computer does not run the CMS.
 	CMS string `json:"cms"`
-	// Game serves the game to the clan's members, at this computer's
-	// address with /game/ after it.
-	Game bool `json:"game"`
 }
 
 var cmsContract = regexp.MustCompile(`^C[A-Z2-7]{55}$`)
@@ -80,12 +77,9 @@ func (s Settings) check() error {
 				"both want port 443: give the relay another")
 		}
 		// a server may be a relay and nothing else
-		if s.Clan == "" && !s.Game {
+		if s.Clan == "" {
 			return nil
 		}
-	}
-	if s.Game && s.Reach == "local" {
-		return errors.New("the game needs an address members can reach")
 	}
 	if err := checkClans(s.Clan); err != nil ||
 		strings.Contains(s.Clan, ",") {
@@ -131,9 +125,6 @@ type computer struct {
 	// findMu.
 	findMu sync.Mutex
 	found  string
-
-	// game is the door of the game, nil when it does not run; guarded by mu.
-	game *door
 
 	// turn lets one restart happen at a time; mu guards set and state.
 	turn  sync.Mutex
@@ -285,16 +276,6 @@ func (c *computer) parts(s Settings) ([]part, error) {
 			"CMS_CONTRACT=" + s.CMS, "ADDR=127.0.0.1:8480",
 			"STORE_URLS=http://127.0.0.1:8470"}})
 	}
-	var game *door
-	if s.Game {
-		game = newDoor(s.Clan, public+"/game/", rpc{
-			url:    or("KIT_RPC", "https://soroban-testnet.stellar.org"),
-			source: c.payer.Address()},
-			kitGate())
-	}
-	c.mu.Lock()
-	c.game = game
-	c.mu.Unlock()
 	switch s.Reach {
 	case "relay":
 		far, err := relayOf(c.relayLine(s))
@@ -312,9 +293,6 @@ func (c *computer) parts(s Settings) ([]part, error) {
 		web := strings.Replace(caddyFile, "\tauto_https off\n",
 			"\tauto_https off\n\tadmin off\n", 1)
 		web = strings.Replace(web, ":80 {", ":8780 {", 1)
-		web = strings.Replace(web, "\thandle_path ", "\thandle_path "+
-			"/relay/{$RELAY_NAME}/game/* {\n\t\treverse_proxy "+gameAt+
-			"\n\t}\n\thandle_path ", 1)
 		files["Caddyfile"] = strings.ReplaceAll(web, "operator:8490",
 			"127.0.0.1:8490")
 		env, err := c.relayEnv(s.Clan, far)
@@ -332,8 +310,7 @@ loginFailExit`, 1)
 				"caddyfile", "--config", at("Caddyfile")}, env})
 	case "own":
 		files["Caddyfile"] = "{\n\tadmin off\n}\n\n" + s.Domain +
-			" {\n\thandle_path /game/* {\n\t\treverse_proxy " + gameAt +
-			"\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:8741" +
+			" {\n\thandle {\n\t\treverse_proxy 127.0.0.1:8741" +
 			"\n\t}\n}\n"
 		parts = append(parts, part{"https", []string{"caddy", "run",
 			"--adapter", "caddyfile", "--config", at("Caddyfile")},
@@ -354,21 +331,6 @@ func cmsAddr(s Settings) string {
 		return ""
 	}
 	return "http://127.0.0.1:8480"
-}
-
-// gameAt is where the door listens, for this computer's proxy only.
-const gameAt = "127.0.0.1:8760"
-
-// games answers for whatever door is open now.
-func (c *computer) games(w http.ResponseWriter, r *http.Request) {
-	c.mu.Lock()
-	game := c.game
-	c.mu.Unlock()
-	if game == nil {
-		http.NotFound(w, r)
-		return
-	}
-	game.handler().ServeHTTP(w, r)
 }
 
 // restart stops what runs and starts what the settings ask for.
@@ -576,11 +538,6 @@ func serve() error {
 		os.Interrupt, syscall.SIGTERM)
 	defer end()
 	go c.coins("https://friendbot.stellar.org")
-	go func() {
-		g := &http.Server{Addr: gameAt, Handler: http.HandlerFunc(c.games),
-			ReadHeaderTimeout: 10 * time.Second}
-		log.Print("game: ", g.ListenAndServe())
-	}()
 	if err := c.restart(ctx); err != nil {
 		log.Print("not started: ", err)
 	}

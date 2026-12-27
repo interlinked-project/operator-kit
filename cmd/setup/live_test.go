@@ -15,22 +15,23 @@ import (
 func TestTheOwnerChangesWhoIsServed(t *testing.T) {
 	mine := doorClan
 	other := "C" + strings.Repeat("B", 55)
-	doc := []byte(`{"v":1,"serves":["relay","calls"],` +
-		`"mode":"chosen","clans":["` + other + `","` +
-		mine + `"]}`)
-	signed := sha256.Sum256(doc)
+	third := "C" + strings.Repeat("D", 55)
 	file := filepath.Join(t.TempDir(), "serving.json")
-	offer := func(context.Context) ([]byte, error) { return signed[:], nil }
+	signed := map[string][32]byte{}
+	offer := func(_ context.Context, row string) ([]byte, error) {
+		sum := signed[row]
+		return sum[:], nil
+	}
 	l := newLive("Cowner", "https://r.example.org", mine, file, offer)
 	l.serve(func(clans string) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Write([]byte(clans))
 		})
 	})
-	send := func(body string) int {
+	send := func(path, body string) int {
 		l.asked = time.Time{}
 		w := httptest.NewRecorder()
-		l.ServeHTTP(w, httptest.NewRequest("POST", hostSetting,
+		l.ServeHTTP(w, httptest.NewRequest("POST", path,
 			strings.NewReader(body)))
 		return w.Code
 	}
@@ -39,53 +40,69 @@ func TestTheOwnerChangesWhoIsServed(t *testing.T) {
 		l.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		return w.Body.String()
 	}
-	// hosting is off until the owner switches it on
-	if get("/") != "relay\n" || !strings.Contains(get(hostInfo),
-		`"hosting":false`) || strings.Contains(get(hostInfo), `"calls"`) {
-		t.Fatal(get("/"), get(hostInfo))
+	relay := `{"v":1,"serves":["relay"],"mode":"chosen","clans":["` +
+		other + `"]}`
+	calls := `{"v":1,"serves":["calls"],"clans":["` + third + `"]}`
+	if send(hostSetting, relay) != 403 || send(hostingSetting, calls) != 403 {
+		t.Fatal("a setting the owner did not sign was taken")
 	}
-	if code := send(`{"v":1,"mode":"own"}`); code != http.StatusForbidden {
-		t.Fatal("a setting the owner did not sign:", code)
-	}
-	if send(`{"v":1,"mode":"all"}`) != 400 || send(`x`) != 400 {
+	if send(hostSetting, `x`) != 400 || send(hostingSetting,
+		`{"v":1,"serves":["calls"],"clans":[]}`) != 400 {
 		t.Fatal("a bad setting was read")
 	}
-	if code := send(string(doc)); code != http.StatusNoContent {
-		t.Fatal(code)
+	// hosting is off until it is switched on
+	if get("/") != "relay\n" || !strings.Contains(get(hostingInfo),
+		`"hosting":false`) {
+		t.Fatal(get("/"), get(hostingInfo))
 	}
-	want := mine + "," + other
-	if get("/") != want || len(l.changed) != 1 {
-		t.Fatal(get("/"))
-	}
-	if got := get(hostInfo); !strings.Contains(got, `"mode":"chosen"`) ||
-		!strings.Contains(got, other) {
-		t.Fatal(got)
-	}
-	if !strings.Contains(get(hostInfo), `"calls"`) || !l.hosts() {
-		t.Fatal("not hosting:", get(hostInfo))
+	signed["r.example.org"] = sha256.Sum256([]byte(relay))
+	signed["r.example.org/hosting"] = sha256.Sum256([]byte(calls))
+	if send(hostSetting, relay) != 204 || len(l.changed) != 1 ||
+		len(l.rehosted) != 0 || get("/") != "relay\n" {
+		t.Fatal("the relay's setting touched hosting")
 	}
 	<-l.changed
-	off := `{"v":1,"serves":["relay"],"mode":"chosen","clans":["` + other +
-		`","` + mine + `"]}`
-	signed = sha256.Sum256([]byte(off))
-	if send(off) != http.StatusNoContent || l.hosts() ||
-		len(l.changed) != 1 || get("/") != "relay\n" {
-		t.Fatal("still hosting")
+	if send(hostingSetting, calls) != 204 || len(l.rehosted) != 1 ||
+		len(l.changed) != 0 || get("/") != third {
+		t.Fatal("the hosting setting:", get("/"))
 	}
-	signed = sha256.Sum256(doc)
-	if send(string(doc)) != http.StatusNoContent {
-		t.Fatal("cannot switch back on")
+	if got := get(hostInfo); strings.Contains(got, "calls") ||
+		strings.Contains(got, third) || !strings.Contains(got, other) {
+		t.Fatal("the relay speaks of hosting:", got)
 	}
-	// a restart keeps it
+	if got := get(hostingInfo); !strings.Contains(got, `"calls"`) ||
+		!strings.Contains(got, third) || strings.Contains(got, other) {
+		t.Fatal(got)
+	}
+	// a restart keeps both
 	again := newLive("Cowner", "https://r.example.org", mine, file, offer)
-	if _, clans := again.now(); clans != want || !again.hosts() {
-		t.Fatal(clans)
+	_, clans := again.now()
+	on, hosted := again.hosts()
+	if clans != other || !on || hosted != third {
+		t.Fatal(clans, hosted)
 	}
-	r := relayServer{clans: want, list: "https://c.example.org"}
+	r := relayServer{clans: other, hosted: third, list: "https://c.example.org"}
 	p := r.withClans(part{"calls", []string{"calls", "-clan", "old"}, nil})
 	g := r.withClans(part{"relay gate", nil, []string{"CLANS=old"}})
-	if !strings.Contains(p.args[2], other) || g.env[0] != "CLANS="+want {
+	if !strings.Contains(p.args[2], third) || g.env[0] != "CLANS="+other {
 		t.Fatal(p.args, g.env)
+	}
+}
+
+// What an earlier kit kept in the relay's setting goes on being hosted.
+func TestHostingKeptByAnEarlierKitIsCarried(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "serving.json")
+	doc := `{"v":1,"serves":["calls"],"mode":"own","clans":["` + doorClan +
+		`"]}`
+	if err := write(file, doc); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		l := newLive("Cowner", "https://r.example.org", doorClan, file, nil)
+		if on, clans := l.hosts(); !on || clans != doorClan {
+			t.Fatal("hosting was lost", clans)
+		}
+		write(file, strings.Replace(doc, `"calls"`, `"relay"`, 1))
 	}
 }
 
@@ -94,8 +111,9 @@ func TestOnlyAClanThatVotedAsksToJoin(t *testing.T) {
 	other := "C" + strings.Repeat("D", 55)
 	file := filepath.Join(t.TempDir(), "serving.json")
 	l := newLive("Cowner", "https://r.example.org", doorClan, file, nil)
-	l.voted = func(_ context.Context, c string) (bool, error) {
-		return c == voted, nil
+	l.voted = func(_ context.Context, c, row string) (bool, error) {
+		return c == voted && (row == "r.example.org" ||
+			row == "r.example.org/hosting"), nil
 	}
 	ask := func(clan string) int {
 		l.heard = time.Time{}
@@ -107,7 +125,20 @@ func TestOnlyAClanThatVotedAsksToJoin(t *testing.T) {
 	if ask(other) != 403 || ask("x") != 400 || ask(voted) != 204 {
 		t.Fatal(l.waiting())
 	}
+	if len(l.wanted()) != 0 {
+		t.Fatal("asking the relay asked the host")
+	}
+	l.heard = time.Time{}
+	w := httptest.NewRecorder()
+	l.ServeHTTP(w, httptest.NewRequest("POST", hostingAsk,
+		strings.NewReader(voted)))
+	if w.Code != 204 || len(l.wanted()) != 1 {
+		t.Fatal("asking to be hosted:", w.Code)
+	}
 	again := newLive("Cowner", "https://r.example.org", doorClan, file, nil)
+	if len(again.wanted()) != 1 {
+		t.Fatal("the wish to be hosted was lost")
+	}
 	if got := again.waiting(); len(got) != 1 || got[0] != voted {
 		t.Fatal(got)
 	}
@@ -138,9 +169,9 @@ func TestCallsRunOnlyWhileHosting(t *testing.T) {
 		t.Fatal("ran while only relaying:", got)
 	}
 	l.mu.Lock()
-	l.hosting = true
+	l.hosting, l.hosted = true, doorClan
 	l.mu.Unlock()
-	l.changed <- struct{}{}
+	l.rehosted <- struct{}{}
 	if got := []string{next(), next()}; !slices.Contains(got, "calls") {
 		t.Fatal("calls did not start:", got)
 	}

@@ -1,17 +1,16 @@
 package main
 
-// The door: the game this computer serves to the clan's members, and to
-// nobody else.
+// The door: what this computer serves to a clan's members, and to nobody
+// else.
 
 import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"embed"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"io"
-	"io/fs"
 	"log"
 	"net/http"
 	"strconv"
@@ -19,9 +18,6 @@ import (
 	"sync"
 	"time"
 )
-
-//go:embed game
-var gameFiles embed.FS
 
 //go:embed door.html
 var doorPage []byte
@@ -34,14 +30,14 @@ const (
 	visit = 8 * time.Hour
 	// recheck is how long a membership read from the ledger is believed.
 	recheck = 5 * time.Minute
-	cookie  = "clan_game"
+	cookie  = "clan_door"
 )
 
 type door struct {
-	// clan is whose members come in, and url the game's public address,
+	// clan is whose members come in, and url the public address,
 	// which a pass must be made for
 	clan, url string
-	// inner is what members get; nil is the game, and page what others do
+	// inner is what members get, and page what others do
 	inner  http.Handler
 	page   []byte
 	ledger ledger
@@ -92,7 +88,7 @@ func (d *door) inside(r *http.Request) bool {
 	}
 	ok, err := d.ledger.member(r.Context(), d.clan, p[0])
 	if err != nil {
-		log.Printf("game: cannot check a member: %v", err)
+		log.Printf("door: cannot check a member: %v", err)
 		return false
 	}
 	if ok {
@@ -178,11 +174,6 @@ func (d *door) let(w http.ResponseWriter, account string) {
 // handler serves the door at its root; the proxy takes the address's own
 // path off first.
 func (d *door) handler() http.Handler {
-	game, err := fs.Sub(gameFiles, "game")
-	if err != nil {
-		panic(err) // the folder is built in
-	}
-	files := http.FileServerFS(game)
 	send := func(w http.ResponseWriter, kind string, body []byte) {
 		w.Header().Set("Content-Type", kind+"; charset=utf-8")
 		w.Write(body)
@@ -208,7 +199,7 @@ func (d *door) handler() http.Handler {
 		case d.inside(r) && d.inner != nil:
 			d.inner.ServeHTTP(w, r)
 		case d.inside(r):
-			files.ServeHTTP(w, r)
+			http.NotFound(w, r)
 		case r.URL.Path == "/":
 			page := d.page
 			if page == nil {

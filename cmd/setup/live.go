@@ -1,11 +1,10 @@
 package main
 
-// Who the relay serves, and whether it also hosts calls for them, set by
-// its owner without a restart. Relaying is what a relay does; hosting is off
-// until the owner switches it on. The owner signs
-// the fingerprint of a short document into the public register; the relay
-// takes a document only when its fingerprint is the one there, so it needs no
-// password.
+// The two settings of a relay's owner, changed without a restart. One says
+// which clans the relay serves. The other is of hosting, a layer above: what
+// runs for whom. Neither touches the other. The owner signs the fingerprint
+// of a short document into the public register; the relay takes a document
+// only when its fingerprint is the one there, so it needs no password.
 
 import (
 	"context"
@@ -15,7 +14,9 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -26,7 +27,13 @@ import (
 
 const (
 	hostSetting = "/host-setting"
-	hostAsk     = "/host-ask"
+	// what is hosted here, and for whom
+	hostingInfo    = "/hosting-info"
+	hostingSetting = "/hosting-setting"
+	hostingAsk     = "/hosting-ask"
+	// added to the relay's name, the register row of its hosting
+	hostingRow = "/hosting"
+	hostAsk    = "/host-ask"
 	// the most clans kept waiting for the owner's answer
 	maxAsking = 32
 	// the register of hosts and apps on the test network
@@ -37,7 +44,7 @@ const (
 	askEvery = 3 * time.Second
 )
 
-// setting is the part of the owner's document the relay acts on.
+// setting is the part of the owner's documents the relay acts on.
 type setting struct {
 	V      int      `json:"v"`
 	Serves []string `json:"serves"`
@@ -45,10 +52,39 @@ type setting struct {
 	Clans  []string `json:"clans"`
 }
 
-// hostsCalls says whether a document switches hosting on.
-func hostsCalls(doc []byte) bool {
+// named checks a list of clans and drops the repeated ones.
+func named(clans []string) ([]string, error) {
+	var out []string
+	for _, c := range clans {
+		if !clanAddress.MatchString(c) {
+			return nil, errors.New("not a clan's address")
+		}
+		if !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	if len(out) > maxServed {
+		return nil, errors.New("name one to eight clans")
+	}
+	return out, nil
+}
+
+// hostingOf is what a hosting document asks for: whether calls are hosted,
+// and for which clans.
+func hostingOf(doc []byte) (on bool, clans string, err error) {
 	var s setting
-	return json.Unmarshal(doc, &s) == nil && slices.Contains(s.Serves, "calls")
+	if json.Unmarshal(doc, &s) != nil || s.V != 1 {
+		return false, "", errors.New("not a setting of this kind")
+	}
+	out, err := named(s.Clans)
+	if err != nil {
+		return false, "", err
+	}
+	on = slices.Contains(s.Serves, "calls")
+	if on && len(out) == 0 {
+		return false, "", errors.New("name one to eight clans")
+	}
+	return on, strings.Join(out, ","), nil
 }
 
 // served is the clans a document asks for, out of those the start command
@@ -66,118 +102,179 @@ func served(doc []byte, started string) (mode, clans string, err error) {
 	default:
 		return "", "", errors.New("the mode is own or chosen")
 	}
-	var out []string
-	for _, c := range s.Clans {
-		if !clanAddress.MatchString(c) {
-			return "", "", errors.New("not a clan's address")
-		}
-		if !slices.Contains(out, c) {
-			out = append(out, c)
-		}
+	out, err := named(s.Clans)
+	if err != nil {
+		return "", "", err
 	}
-	if len(out) == 0 || len(out) > maxServed {
+	if len(out) == 0 {
 		return "", "", errors.New("name one to eight clans")
 	}
-	// the start address with no clan in it stays the owner's own clan's
+	// the owner's own clan stays first
 	if i := slices.Index(out, first); i > 0 {
 		out = append([]string{first}, slices.Delete(out, i, i+1)...)
 	}
 	return s.Mode, strings.Join(out, ","), nil
 }
 
-// live is what the relay serves now, and the way its owner changes it.
+// live is what the relay serves and hosts now, and the way its owner changes
+// each.
 type live struct {
 	owner, name, started, file string
-	// offer reads the fingerprint the owner last signed
-	offer func(context.Context) ([]byte, error)
-	// changed hears that the clans served are others now
-	changed chan struct{}
-	// voted says whether the clan voted to use this relay
-	voted func(ctx context.Context, clan string) (bool, error)
+	// offer reads the fingerprint the owner last signed under a name
+	offer func(ctx context.Context, row string) ([]byte, error)
+	// changed hears that the relay serves other clans now, rehosted that
+	// what is hosted is another
+	changed, rehosted chan struct{}
+	// voted says whether the clan voted for what this row offers
+	voted func(ctx context.Context, clan, row string) (bool, error)
 
 	mu          sync.Mutex
 	mode, clans string
 	hosting     bool
+	hosted      string
 	pages       http.Handler
 	build       func(clans string) http.Handler
 	asked       time.Time
-	// asking are the clans that voted for this relay and wait; heard is
-	// when the ledger was last read for one
-	asking []string
-	heard  time.Time
+	// the clans that voted and wait, to be relayed or to be hosted; heard
+	// is when the ledger was last read for one
+	asking, wanting []string
+	heard           time.Time
 }
 
-// newLive starts from the document kept by an earlier run, if there is one.
+// hostingFile keeps what the owner set for hosting.
+func (l *live) hostingFile() string {
+	return filepath.Join(filepath.Dir(l.file), "hosting.json")
+}
+
+// newLive starts from the documents kept by an earlier run, if any. name is
+// the relay's address.
 func newLive(owner, name, started, file string,
-	offer func(context.Context) ([]byte, error),
+	offer func(context.Context, string) ([]byte, error),
 ) *live {
 	l := &live{owner: owner, name: name, started: started, file: file,
 		offer: offer, changed: make(chan struct{}, 1),
-		mode: "chosen", clans: started}
+		rehosted: make(chan struct{}, 1),
+		mode:     "chosen", clans: started}
 	if !strings.Contains(started, ",") {
 		l.mode = "own"
 	}
-	if doc, err := os.ReadFile(file); err == nil {
+	doc, err := os.ReadFile(file)
+	if err == nil {
 		if mode, clans, err := served(doc, started); err == nil {
 			l.mode, l.clans = mode, clans
-			l.hosting = hostsCalls(doc)
 		}
 	}
-	if b, err := os.ReadFile(l.askingFile()); err == nil {
-		json.Unmarshal(b, &l.asking)
+	kept, herr := os.ReadFile(l.hostingFile())
+	switch {
+	case herr == nil:
+		if on, clans, err := hostingOf(kept); err == nil {
+			l.hosting, l.hosted = on, clans
+		}
+	case err == nil:
+		l.carry(doc)
+	}
+	for file, into := range map[string]*[]string{
+		l.file: &l.asking, l.hostingFile(): &l.wanting,
+	} {
+		if b, err := os.ReadFile(askingFile(file)); err == nil {
+			json.Unmarshal(b, into)
+		}
 	}
 	return l
 }
 
-// askingFile keeps the clans waiting; losing it only means they ask again.
-func (l *live) askingFile() string { return l.file + ".asking" }
+// carry takes over the hosting an earlier kit kept inside the relay's own
+// setting, once.
+func (l *live) carry(doc []byte) {
+	var s setting
+	if json.Unmarshal(doc, &s) != nil || !slices.Contains(s.Serves, "calls") {
+		return
+	}
+	l.hosting, l.hosted = true, l.clans
+	b, _ := json.Marshal(setting{V: 1, Serves: []string{"calls"},
+		Clans: strings.Split(l.clans, ",")})
+	if err := write(l.hostingFile(), string(b)); err != nil {
+		log.Printf("cannot keep the hosting setting: %v", err)
+	}
+}
 
-// waiting are the clans that asked and are not served.
-func (l *live) waiting() []string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+// askingFile keeps the clans waiting beside a setting; losing it only means
+// they ask again.
+func askingFile(setting string) string { return setting + ".asking" }
+
+// left are those who asked and are not yet taken.
+func left(asking []string, taken string) []string {
 	out := []string{}
-	for _, c := range l.asking {
-		if !strings.Contains(l.clans, c) {
+	for _, c := range asking {
+		if !strings.Contains(taken, c) {
 			out = append(out, c)
 		}
 	}
 	return out
 }
 
+// waiting are the clans that asked to be relayed and are not.
+func (l *live) waiting() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return left(l.asking, l.clans)
+}
+
+// wanted are the clans that asked to be hosted and are not.
+func (l *live) wanted() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return left(l.wanting, l.hosted)
+}
+
 // ask notes a clan that voted for this relay, as the ledger shows it.
 func (l *live) ask(ctx context.Context, clan string) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.note(ctx, clan, l.host(), &l.asking, l.clans, l.file)
+}
+
+// askHosting notes a clan that voted to be hosted here.
+func (l *live) askHosting(ctx context.Context, clan string) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.note(ctx, clan, l.host()+hostingRow, &l.wanting, l.hosted,
+		l.hostingFile())
+}
+
+// note adds a clan to a waiting list. The caller holds the lock.
+func (l *live) note(ctx context.Context, clan, row string,
+	list *[]string, taken, file string,
+) (int, error) {
 	if !clanAddress.MatchString(clan) {
 		return http.StatusBadRequest, errors.New("not a clan's address")
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if strings.Contains(l.clans, clan) || slices.Contains(l.asking, clan) {
+	if strings.Contains(taken, clan) || slices.Contains(*list, clan) {
 		return http.StatusNoContent, nil
 	}
 	if time.Since(l.heard) < askEvery {
 		return http.StatusTooManyRequests, errors.New("try again shortly")
 	}
 	l.heard = time.Now()
-	ok, err := l.voted(ctx, clan)
+	ok, err := l.voted(ctx, clan, row)
 	if err != nil {
 		log.Printf("the clan cannot be read: %v", err)
 		return http.StatusBadGateway, errors.New("the clan cannot be read")
 	}
 	if !ok {
 		return http.StatusForbidden, errors.New("that clan has not voted " +
-			"to use this relay")
+			"for this")
 	}
 	// the oldest gives way, so that strangers cannot shut the list
-	l.asking = append(l.asking, clan)
-	if len(l.asking) > maxAsking {
-		l.asking = l.asking[1:]
+	*list = append(*list, clan)
+	if len(*list) > maxAsking {
+		*list = (*list)[1:]
 	}
-	b, _ := json.Marshal(l.asking)
-	if err := write(l.askingFile(), string(b)); err != nil {
+	b, _ := json.Marshal(*list)
+	if err := write(askingFile(file), string(b)); err != nil {
 		log.Printf("cannot keep the clans waiting: %v", err)
 	}
-	log.Printf("The clan %s asks to use this relay.", clan)
+	log.Printf("The clan %s asks (%s).", clan, row)
 	return http.StatusNoContent, nil
 }
 
@@ -187,34 +284,35 @@ func (l *live) now() (mode, clans string) {
 	return l.mode, l.clans
 }
 
-// hosts says whether the owner switched hosting on.
-func (l *live) hosts() bool {
+// hosts says whether calls are hosted here, and for which clans.
+func (l *live) hosts() (bool, string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.hosting
+	return l.hosting, l.hosted
 }
 
-// serve gives the start pages for the clans served, made by build.
+// serve gives the start pages for the clans hosted for, made by build.
 func (l *live) serve(build func(clans string) http.Handler) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.build, l.pages = build, build(l.clans)
+	l.build = build
+	l.pages = nil
+	if l.hosted != "" {
+		l.pages = build(l.hosted)
+	}
 }
 
-// take applies a document the owner signed.
-func (l *live) take(ctx context.Context, doc []byte) (int, error) {
-	mode, clans, err := served(doc, l.started)
-	if err != nil {
-		return http.StatusBadRequest, err
-	}
+// signed checks a document against what the owner put in the register under
+// this row, and keeps it. The caller holds the lock.
+func (l *live) signed(ctx context.Context, doc []byte, row, file string) (
+	int, error,
+) {
 	// one at a time, and the ledger is not asked for every stranger
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	if time.Since(l.asked) < askEvery {
 		return http.StatusTooManyRequests, errors.New("try again shortly")
 	}
 	l.asked = time.Now()
-	signed, err := l.offer(ctx)
+	signed, err := l.offer(ctx, row)
 	if err != nil {
 		log.Printf("the register cannot be read: %v", err)
 		return http.StatusBadGateway, errors.New("the register cannot be read")
@@ -223,70 +321,136 @@ func (l *live) take(ctx context.Context, doc []byte) (int, error) {
 		return http.StatusForbidden, errors.New("this is not the setting " +
 			"the owner signed")
 	}
-	if err := write(l.file, string(doc)); err != nil {
+	if err := write(file, string(doc)); err != nil {
 		return http.StatusInternalServerError, errors.New("cannot keep it")
-	}
-	l.mode = mode
-	if hosting := hostsCalls(doc); clans != l.clans || hosting != l.hosting {
-		l.clans, l.hosting = clans, hosting
-		if l.build != nil {
-			l.pages = l.build(clans)
-		}
-		select {
-		case l.changed <- struct{}{}:
-		default: // already due
-		}
 	}
 	return http.StatusNoContent, nil
 }
 
+// tell says once that something changed.
+func tell(c chan struct{}) {
+	select {
+	case c <- struct{}{}:
+	default: // already due
+	}
+}
+
+// take applies a document about the clans the relay serves.
+func (l *live) take(ctx context.Context, doc []byte) (int, error) {
+	mode, clans, err := served(doc, l.started)
+	if err != nil {
+		return http.StatusBadRequest, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	code, err := l.signed(ctx, doc, l.host(), l.file)
+	if err != nil {
+		return code, err
+	}
+	l.mode = mode
+	if clans != l.clans {
+		l.clans = clans
+		tell(l.changed)
+	}
+	return code, nil
+}
+
+// takeHosting applies a document about what is hosted.
+func (l *live) takeHosting(ctx context.Context, doc []byte) (int, error) {
+	on, clans, err := hostingOf(doc)
+	if err != nil {
+		return http.StatusBadRequest, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	code, err := l.signed(ctx, doc, l.host()+hostingRow, l.hostingFile())
+	if err != nil {
+		return code, err
+	}
+	if on != l.hosting || clans != l.hosted {
+		l.hosting, l.hosted = on, clans
+		l.pages = nil
+		if l.build != nil && clans != "" {
+			l.pages = l.build(clans)
+		}
+		tell(l.rehosted)
+	}
+	return code, nil
+}
+
+// host is the relay's name without the scheme and the port.
+func (l *live) host() string {
+	u, err := url.Parse(l.name)
+	if err != nil {
+		return l.name
+	}
+	return u.Hostname()
+}
+
 func (l *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
-	case hostInfo, hostSetting, hostAsk:
+	case hostInfo, hostSetting, hostAsk,
+		hostingInfo, hostingSetting, hostingAsk:
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Cache-Control", "no-store")
 	default:
 		l.mu.Lock()
 		pages, hosting := l.pages, l.hosting
 		l.mu.Unlock()
-		if !hosting {
+		if !hosting || pages == nil {
 			http.Error(w, "relay", http.StatusNotFound)
 			return
 		}
 		pages.ServeHTTP(w, r)
 		return
 	}
+	get, post := r.Method == http.MethodGet, r.Method == http.MethodPost
 	switch {
-	case r.URL.Path == hostInfo && r.Method == http.MethodGet:
+	case r.URL.Path == hostInfo && get:
 		mode, clans := l.now()
 		w.Header().Set("Content-Type", "application/json")
-		info := map[string]any{"owner": l.owner, "mode": mode,
-			"clans":  strings.Split(clans, ","),
-			"asking": l.waiting(), "hosting": l.hosts()}
-		if info["hosting"] == true {
+		json.NewEncoder(w).Encode(map[string]any{
+			"owner": l.owner, "mode": mode,
+			"clans": strings.Split(clans, ","), "asking": l.waiting()})
+	case r.URL.Path == hostingInfo && get:
+		on, clans := l.hosts()
+		info := map[string]any{"owner": l.owner, "hosting": on,
+			"asking": l.wanted(),
+			"clans": strings.FieldsFunc(clans,
+				func(c rune) bool { return c == ',' })}
+		if on {
 			info["calls"] = l.name + startPath
 		}
+		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(info)
-	case r.URL.Path == hostAsk && r.Method == http.MethodPost:
+	case (r.URL.Path == hostAsk || r.URL.Path == hostingAsk) && post:
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 100))
 		if err != nil {
 			http.Error(w, "too long", http.StatusRequestEntityTooLarge)
 			return
 		}
-		code, err := l.ask(r.Context(), strings.TrimSpace(string(body)))
+		ask := l.ask
+		if r.URL.Path == hostingAsk {
+			ask = l.askHosting
+		}
+		code, err := ask(r.Context(), strings.TrimSpace(string(body)))
 		if err != nil {
 			http.Error(w, err.Error(), code)
 			return
 		}
 		w.WriteHeader(code)
-	case r.URL.Path == hostSetting && r.Method == http.MethodPost:
+	case (r.URL.Path == hostSetting || r.URL.Path == hostingSetting) && post:
 		// a plain text body, so a page elsewhere needs no preflight
 		doc, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
 		if err != nil {
 			http.Error(w, "too long", http.StatusRequestEntityTooLarge)
 			return
 		}
-		code, err := l.take(r.Context(), doc)
+		take := l.take
+		if r.URL.Path == hostingSetting {
+			take = l.takeHosting
+		}
+		code, err := take(r.Context(), doc)
 		if err != nil {
 			http.Error(w, err.Error(), code)
 			return
@@ -297,13 +461,14 @@ func (l *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// withClans is a program's part with the clans served changed.
+// withClans is a program's part with the clans it is for: the relay's gate
+// takes those the relay serves, calls those hosted for.
 func (s relayServer) withClans(p part) part {
 	switch p.name {
 	case "calls":
 		p.args = slices.Clone(p.args)
 		if i := slices.Index(p.args, "-clan"); i >= 0 {
-			p.args[i+1] = s.clanInfo()
+			p.args[i+1] = s.clanInfo(s.hosted)
 		}
 	case "relay gate":
 		p.env = slices.Clone(p.env)
@@ -316,46 +481,70 @@ func (s relayServer) withClans(p part) part {
 	return p
 }
 
-// follow runs the programs and starts anew those that name the clans when
-// the owner changes them.
+// running is a program that can be stopped and started anew.
+type running struct {
+	stop context.CancelFunc
+	done chan struct{}
+}
+
+// follow runs the programs, and starts anew the one whose setting the owner
+// changed; calls runs only while it is hosted.
 func (s relayServer) follow(ctx context.Context, parts []part,
 	keep func(context.Context, part),
 ) {
-	var stop context.CancelFunc
-	var wg sync.WaitGroup
-	start := func() {
-		var run context.Context
-		run, stop = context.WithCancel(ctx)
-		for _, p := range parts {
-			if p.name == "relay gate" || p.name == "calls" && s.live.hosts() {
-				p := s.withClans(p)
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					keep(run, p)
-				}()
-			}
+	now := map[string]running{}
+	stop := func(name string) {
+		if r, ok := now[name]; ok {
+			r.stop()
+			<-r.done
+			delete(now, name)
 		}
 	}
+	start := func(p part) {
+		run, cancel := context.WithCancel(ctx)
+		r := running{cancel, make(chan struct{})}
+		now[p.name] = r
+		p = s.withClans(p)
+		go func() {
+			defer close(r.done)
+			keep(run, p)
+		}()
+	}
+	named := map[string]part{}
 	for _, p := range parts {
-		if p.name != "calls" && p.name != "relay gate" {
-			go keep(ctx, p)
+		named[p.name] = p
+	}
+	var on bool
+	for _, p := range parts {
+		if p.name != "calls" {
+			start(p)
 		}
 	}
-	start()
+	calls := func() {
+		stop("calls")
+		on, s.hosted = s.live.hosts()
+		if p, ok := named["calls"]; ok && on {
+			start(p)
+		}
+	}
+	calls()
 	for {
 		select {
 		case <-ctx.Done():
-			stop()
+			for name := range now {
+				stop(name)
+			}
 			return
 		case <-s.live.changed:
-			stop()
-			wg.Wait()
+			stop("relay gate")
 			_, s.clans = s.live.now()
-			log.Printf("Serving %s now; hosting calls: %v.", s.clans,
-				s.live.hosts())
+			log.Printf("Relaying for %s now.", s.clans)
+			if p, ok := named["relay gate"]; ok {
+				start(p)
+			}
+		case <-s.live.rehosted:
+			calls()
 			s.sayStarts()
-			start()
 		}
 	}
 }

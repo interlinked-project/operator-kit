@@ -42,8 +42,6 @@
   <input id="cms" placeholder="C... a contract of the distributed CMS">
   <p>A read-only service that serves the contract's documents. The clan page
   lists it under what this computer runs.</p>
-  <label><input type="checkbox" id="game"> Run the game for members</label>
-  <p>Bricks, served by this computer to the members of the clan only.</p>
   <label><input type="checkbox" id="run_relay"> Run a relay for the
     clan</label>
   <div id="runs">
@@ -85,15 +83,6 @@
     <div class="row"><button type="button" id="copy">Copy the
       address</button></div>
   </div>
-  <div id="play">
-    <h2>The game</h2>
-    <p>On account.inl.one, under Gated links, make a link to this address
-      for your clan's members, and send them that link. The link must be
-      made by a founder of the clan.</p>
-    <p><code id="playat"></code></p>
-    <div class="row"><button type="button" id="playcopy">Copy the game
-      address</button></div>
-  </div>
   <h2>Join the clan's list</h2>
   <p>This computer's key: <code id="computer"></code></p>
   <p>Once your clan's list has this computer, members can reach it. There
@@ -124,7 +113,6 @@ async function look() {
     for (const k of texts) {
       $(k).value = s[k] || "";
     }
-    $("game").checked = s.game;
     $("run_relay").checked = s.run_relay;
     $("relay_port").value = s.relay_port || "";
     filled = true;
@@ -137,8 +125,6 @@ async function look() {
   $("computer").textContent = s.computer;
   $("address").hidden = !s.public;
   $("public").textContent = s.public;
-  $("play").hidden = !s.play;
-  $("playat").textContent = s.play;
   if (s.add) $("add").href = s.add;
   $("parts").replaceChildren(...Object.entries(s.parts).map(([k, v]) => {
     const li = document.createElement("li");
@@ -159,15 +145,13 @@ const copier = (button, from) => {
   };
 };
 copier("copy", "public");
-copier("playcopy", "playat");
 copier("linecopy", "lineat");
 
 $("form").onsubmit = async (e) => {
   e.preventDefault();
   $("error").textContent = "";
   $("save").disabled = true;
-  const body = { game: $("game").checked,
-    run_relay: $("run_relay").checked,
+  const body = { run_relay: $("run_relay").checked,
     relay_port: Number($("relay_port").value) || 0 };
   for (const k of texts) {
     body[k] = $(k).value;

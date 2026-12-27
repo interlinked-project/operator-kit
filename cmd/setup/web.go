@@ -23,7 +23,6 @@ type shown struct {
 	Computer string            `json:"computer"`
 	Public   string            `json:"public"`
 	Add      string            `json:"add"`
-	Play     string            `json:"play"`
 	Parts    map[string]string `json:"parts"`
 	// Line is what computers paste to use the relay run here
 	Line string `json:"line"`
@@ -46,9 +45,6 @@ func (c *computer) view() shown {
 		v.Reach = "relay"
 		v.Public = ""
 		return v
-	}
-	if v.Game && v.Public != "" {
-		v.Play = v.Public + "/game/"
 	}
 	v.Add = addLink(v.Clan, v.Computer, v.Public)
 	return v

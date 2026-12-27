@@ -29,8 +29,9 @@ import (
 
 type relayServer struct {
 	data, name, address, list string
-	// clans are the only ones let in, comma separated
-	clans         string
+	// clans are the only ones let in, comma separated; hosted are those
+	// calls are hosted for
+	clans, hosted string
 	port, control int
 	// owner is who may change the clans served; live is nil without one
 	owner string
@@ -241,7 +242,17 @@ func (s relayServer) rest() string {
 	handle %s {
 		reverse_proxy %s
 	}
-`, hostInfo, startAt, hostSetting, startAt, hostAsk, startAt)
+	handle %s {
+		reverse_proxy %s
+	}
+	handle %s {
+		reverse_proxy %s
+	}
+	handle %s {
+		reverse_proxy %s
+	}
+`, hostInfo, startAt, hostSetting, startAt, hostAsk, startAt,
+		hostingInfo, startAt, hostingSetting, startAt, hostingAsk, startAt)
 	return fmt.Sprintf(`	# what this computer hosts, for the clan's page to show
 %s	redir /start %s
 	handle_path /start/* {

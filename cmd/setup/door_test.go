@@ -65,7 +65,7 @@ func signed(c claims) string {
 	return text + "." + enc(sig)
 }
 
-const testURL = "https://call.inl.one/relay/k-1/game/"
+const testURL = "https://call.inl.one/relay/k-1/start/"
 
 // passFor makes a pass as inl.one does, with an approval whose signature the
 // fake ledger does not read.
@@ -110,11 +110,14 @@ func ask(d *door, method, path, body string,
 	return w
 }
 
-func TestOnlyMembersGetTheGame(t *testing.T) {
+func TestOnlyMembersGetIn(t *testing.T) {
 	l := &fakeLedger{}
 	d := testDoor(l)
-	if w := ask(d, "GET", "/game.js", "", nil); w.Code != 403 {
-		t.Fatal("a stranger got the game:", w.Code)
+	d.inner = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	if w := ask(d, "GET", "/start.js", "", nil); w.Code != 403 {
+		t.Fatal("a stranger got in:", w.Code)
 	}
 	if w := ask(d, "GET", "/", "", nil); !strings.Contains(w.Body.String(),
 		"Members only") {
@@ -145,25 +148,25 @@ func TestOnlyMembersGetTheGame(t *testing.T) {
 		t.Fatal("a member was refused:", w.Code)
 	}
 	c := w.Result().Cookies()[0]
-	if c.Path != "/relay/k-1/game/" || !c.HttpOnly || !c.Secure {
+	if c.Path != "/relay/k-1/start/" || !c.HttpOnly || !c.Secure {
 		t.Fatal("cookie:", c.Path, c.HttpOnly, c.Secure)
 	}
 	if w := ask(d, "POST", "/enter", good, nil); w.Code != 403 {
 		t.Fatal("a pass was taken twice")
 	}
-	for _, path := range []string{"/", "/game.js", "/levels/level-1.json"} {
+	for _, path := range []string{"/", "/start.js"} {
 		if w := ask(d, "GET", path, "", c); w.Code != 200 {
 			t.Fatal(path, w.Code)
 		}
 	}
 	forged := *c
 	forged.Value = strings.Replace(c.Value, doorAccount, doorClan, 1)
-	if w := ask(d, "GET", "/game.js", "", &forged); w.Code != 403 {
+	if w := ask(d, "GET", "/start.js", "", &forged); w.Code != 403 {
 		t.Fatal("a made-up visit was taken")
 	}
 	l.gone = true
 	d.now = func() time.Time { return time.Now().Add(recheck + time.Second) }
-	if w := ask(d, "GET", "/game.js", "", c); w.Code != 403 {
+	if w := ask(d, "GET", "/start.js", "", c); w.Code != 403 {
 		t.Fatal("a removed member stayed in")
 	}
 }
