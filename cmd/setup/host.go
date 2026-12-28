@@ -65,11 +65,18 @@ func (s *relayServer) follows() error {
 		url:    or("KIT_RPC", "https://soroban-testnet.stellar.org"),
 		source: me.payer.Address()}
 	owner := s.owner
+	var catalogue func(context.Context, string) ([]byte, error)
+	if at := catalogueID(); at != "" {
+		catalogue = func(ctx context.Context, name string) ([]byte, error) {
+			return ledger.module(ctx, at, name)
+		}
+	}
 	register := or("KIT_REGISTER", registerID)
 	s.live = newLive(owner, s.url(), s.clans, s.at("serving.json"),
 		func(ctx context.Context, row string) ([]byte, error) {
 			return ledger.offer(ctx, register, owner, row)
 		})
+	s.live.entry = catalogue
 	s.live.voted = func(ctx context.Context, clan, row string) (bool, error) {
 		return ledger.hosted(ctx, clan, owner, row)
 	}
@@ -192,6 +199,9 @@ func (s relayServer) host(ctx context.Context, turnSecret string) (
 		with.clans = clans
 		return with.starts(issue, ledger, gate)
 	})
+	s.live.serveModule(func(clans string) http.Handler {
+		return s.moduleDoors(clans, ledger, gate)
+	})
 	l, err := net.Listen("tcp", startAt)
 	// a restart may ask before the last run has let the port go
 	for i := 0; err != nil && i < 10; i++ {
@@ -206,6 +216,7 @@ func (s relayServer) host(ctx context.Context, turnSecret string) (
 	context.AfterFunc(ctx, func() { srv.Close() })
 	go srv.Serve(l)
 	s.sayStarts()
+	s.sayModule()
 	return s.callsProgram(turnSecret, issue), nil
 }
 

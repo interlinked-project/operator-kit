@@ -60,6 +60,12 @@ clan's), and a call uses only that clan's relays. The computer is also a relay
 for calls (ports 3478 and 49160 to 49199). A calls service that is given the
 clan finds it by itself, once the relay is on the clan's list.
 
+A relay with an owner can also host a module: today the game Matchstick. The
+owner switches it on as calls, accepting one version of it from the module
+catalogue; members of each clan hosted for open `/matchstick/C.../` through a
+gated link. Only our publisher's image is run, the one copied into this kit,
+so a new version of a module needs a new kit.
+
 ### Set it up
 
 On the computer itself, open http://127.0.0.1:8750 and choose the same way

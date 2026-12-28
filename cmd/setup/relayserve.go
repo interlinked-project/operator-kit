@@ -255,6 +255,9 @@ func (s relayServer) rest() string {
 		hostingInfo, startAt, hostingSetting, startAt, hostingAsk, startAt)
 	return fmt.Sprintf(`	# what this computer hosts, for the clan's page to show
 %s	redir /start %s
+	handle %s* {
+		reverse_proxy %s
+	}
 	handle_path /start/* {
 		reverse_proxy %s
 	}
@@ -263,7 +266,7 @@ func (s relayServer) rest() string {
 			flush_interval -1
 		}
 	}
-`, info, startPath, startAt, callsAt)
+`, info, startPath, modulePath, startAt, startAt, callsAt)
 }
 
 // lego is the certificate program; it sets the proof through this program.
@@ -327,6 +330,9 @@ func (s relayServer) parts(ctx context.Context) (
 			return nil, "", err
 		}
 		more = append(more, calls)
+		if built() != "" {
+			more = append(more, s.moduleProgram())
+		}
 	}
 	return append(more, []part{
 		{"relay gate", []string{"gate"}, []string{"ADDR=127.0.0.1:9000",
