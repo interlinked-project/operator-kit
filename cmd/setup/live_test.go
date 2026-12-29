@@ -82,8 +82,9 @@ func TestTheOwnerChangesWhoIsServed(t *testing.T) {
 		t.Fatal(clans, hosted)
 	}
 	r := relayServer{clans: other, hosted: third, list: "https://c.example.org"}
-	p := r.withClans(part{"calls", []string{"calls", "-clan", "old"}, nil})
-	g := r.withClans(part{"relay gate", nil, []string{"CLANS=old"}})
+	p := r.withClans(part{name: "calls",
+		args: []string{"calls", "-clan", "old"}})
+	g := r.withClans(part{name: "relay gate", env: []string{"CLANS=old"}})
 	if !strings.Contains(p.args[2], third) || g.env[0] != "CLANS="+other {
 		t.Fatal(p.args, g.env)
 	}
@@ -151,8 +152,8 @@ func TestCallsRunOnlyWhileHosting(t *testing.T) {
 	ran := make(chan string, 16)
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	go s.follow(ctx, []part{{"calls", []string{"calls"}, nil},
-		{"relay gate", nil, nil}},
+	go s.follow(ctx, []part{{name: "calls", args: []string{"calls"}},
+		{name: "relay gate"}},
 		func(ctx context.Context, p part) {
 			ran <- p.name
 			<-ctx.Done()

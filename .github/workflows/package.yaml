@@ -28,6 +28,12 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./...
+      # as in the image: an application must not read the computer's keys
+      - name: Check that applications are walled off
+        run: |
+          go test -c -o /tmp/kit.test ./cmd/setup
+          sudo setcap cap_setuid,cap_setgid,cap_kill,cap_chown+ep /tmp/kit.test
+          KIT_MUST_WALL=1 /tmp/kit.test -test.run CannotReadTheKeys -test.v
 
   package:
     needs: [ test ]

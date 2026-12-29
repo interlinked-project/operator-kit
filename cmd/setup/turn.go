@@ -137,5 +137,6 @@ func (s relayServer) calls(ctx context.Context) (part, error) {
 		ReadHeaderTimeout: 5 * time.Second}
 	context.AfterFunc(ctx, func() { srv.Close() })
 	go srv.Serve(l)
-	return part{"call relay", []string{"turnserver", "-c", conf}, nil}, nil
+	return part{name: "call relay",
+		args: []string{"turnserver", "-c", conf}}, nil
 }

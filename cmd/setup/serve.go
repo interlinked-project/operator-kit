@@ -223,6 +223,10 @@ type part struct {
 	name string
 	args []string
 	env  []string
+	// user is set for a program that is not this kit's: it runs as that user
+	// only, in dir, and is given none of this program's settings
+	user int
+	dir  string
 }
 
 // parts writes what the programs read and says which to run.
@@ -256,25 +260,26 @@ func (c *computer) parts(s Settings) ([]part, error) {
 	}
 	public := c.public(s)
 	parts := []part{
-		{"storage", []string{"storage", "serve"}, []string{
+		{name: "storage", args: []string{"storage", "serve"}, env: []string{
 			"STORE_SEED=" + c.storeSeed, "ADDR=127.0.0.1:8470",
 			"DATA=" + at("store"), "ACCESS=" + at("access.json"),
 			"SELF_URL=http://127.0.0.1:8470"}},
-		{"clan", []string{"operator", "-addr=127.0.0.1:8490",
+		{name: "clan", args: []string{"operator", "-addr=127.0.0.1:8490",
 			"-clan=" + s.Clan, fmt.Sprintf("-from=%d", s.From),
 			"-history=" + s.Past, "-store=http://127.0.0.1:8470",
 			"-dir=" + at("operator"), "-env=" + at("payer.env"),
 			"-payer=operator", "-page=http://127.0.0.1:8741",
 			"-public=" + public, "-cms=" + cmsAddr(s)},
-			[]string{"CLAN_VERSION=" + imageName("CLAN_IMAGE")}},
-		{"page", []string{"node", filepath.Join(c.page, "server",
-			"serve.js")}, []string{"PORT=8741", "NO_DEMO=1",
+			env: []string{"CLAN_VERSION=" + imageName("CLAN_IMAGE")}},
+		{name: "page", args: []string{"node", filepath.Join(c.page, "server",
+			"serve.js")}, env: []string{"PORT=8741", "NO_DEMO=1",
 			"OPERATOR=http://127.0.0.1:8490"}},
 	}
 	if s.CMS != "" {
-		parts = append(parts, part{"cms", []string{"cms", "serve"}, []string{
-			"CMS_CONTRACT=" + s.CMS, "ADDR=127.0.0.1:8480",
-			"STORE_URLS=http://127.0.0.1:8470"}})
+		parts = append(parts, part{name: "cms",
+			args: []string{"cms", "serve"}, env: []string{
+				"CMS_CONTRACT=" + s.CMS, "ADDR=127.0.0.1:8480",
+				"STORE_URLS=http://127.0.0.1:8470"}})
 	}
 	switch s.Reach {
 	case "relay":
@@ -305,16 +310,17 @@ metadatas.key = "{{ .Envs.RELAY_KEY }}"
 loginFailExit`, 1)
 		files["frpc.toml"] = toml
 		parts = append(parts,
-			part{"relay", []string{"frpc", "-c", at("frpc.toml")}, env},
-			part{"https", []string{"caddy", "run", "--adapter",
-				"caddyfile", "--config", at("Caddyfile")}, env})
+			part{name: "relay", env: env,
+				args: []string{"frpc", "-c", at("frpc.toml")}},
+			part{name: "https", args: []string{"caddy", "run", "--adapter",
+				"caddyfile", "--config", at("Caddyfile")}, env: env})
 	case "own":
 		files["Caddyfile"] = "{\n\tadmin off\n}\n\n" + s.Domain +
 			" {\n\thandle {\n\t\treverse_proxy 127.0.0.1:8741" +
 			"\n\t}\n}\n"
-		parts = append(parts, part{"https", []string{"caddy", "run",
+		parts = append(parts, part{name: "https", args: []string{"caddy", "run",
 			"--adapter", "caddyfile", "--config", at("Caddyfile")},
-			[]string{"XDG_DATA_HOME=" + at("caddy")}})
+			env: []string{"XDG_DATA_HOME=" + at("caddy")}})
 	}
 	for name, text := range files {
 		if err := write(at(name), text); err != nil {
@@ -456,6 +462,7 @@ func (c *computer) keep(ctx context.Context, p part) {
 	for ctx.Err() == nil {
 		cmd := exec.CommandContext(ctx, p.args[0], p.args[1:]...)
 		cmd.Env = append(os.Environ(), p.env...)
+		walled(cmd, p)
 		said := &last{}
 		cmd.Stdout = io.MultiWriter(os.Stdout, said)
 		cmd.Stderr = io.MultiWriter(os.Stderr, said)
@@ -519,6 +526,7 @@ func or(name, def string) string {
 }
 
 func serve() error {
+	private()
 	data, page := "/data", "/app"
 	listen := "0.0.0.0:8750"
 	if v := os.Getenv("KIT_DATA"); v != "" {

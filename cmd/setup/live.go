@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -51,8 +52,8 @@ type setting struct {
 	Serves []string `json:"serves"`
 	Mode   string   `json:"mode"`
 	Clans  []string `json:"clans"`
-	// Modules is the version accepted of each module named in Serves.
-	Modules map[string]string `json:"modules,omitempty"`
+	// Modules is what is accepted of each module named in Serves.
+	Modules map[string]accept `json:"modules,omitempty"`
 }
 
 // named checks a list of clans and drops the repeated ones.
@@ -75,7 +76,7 @@ func named(clans []string) ([]string, error) {
 // hostingOf is what a hosting document asks for: whether calls are hosted,
 // which modules at which version, and for which clans.
 func hostingOf(doc []byte) (
-	on bool, clans string, modules map[string]string, err error,
+	on bool, clans string, modules map[string]accept, err error,
 ) {
 	var s setting
 	if json.Unmarshal(doc, &s) != nil || s.V != 1 {
@@ -86,16 +87,20 @@ func hostingOf(doc []byte) (
 		return false, "", nil, err
 	}
 	on = slices.Contains(s.Serves, "calls")
-	modules = map[string]string{}
+	modules = map[string]accept{}
 	for _, name := range s.Serves {
 		switch {
 		case name == "calls":
-		case name != moduleName || s.Modules[name] == "":
+		case !moduleNamed(name) || s.Modules[name].Version == "" ||
+			!cmsContract.MatchString(s.Modules[name].Catalogue):
 			return false, "", nil, errors.New("this computer cannot " +
 				"host that")
 		default:
 			modules[name] = s.Modules[name]
 		}
+	}
+	if len(modules) > maxModules {
+		return false, "", nil, errors.New("too many applications")
 	}
 	if (on || len(modules) > 0) && len(out) == 0 {
 		return false, "", nil, errors.New("name one to eight clans")
@@ -151,12 +156,16 @@ type live struct {
 	pages       http.Handler
 	build       func(clans string) http.Handler
 	asked       time.Time
-	// the version accepted of each module, its doors, and how a module's
-	// document is read from the catalogue
-	modules     map[string]string
-	doors       http.Handler
-	buildModule func(clans string) http.Handler
-	entry       func(ctx context.Context, name string) ([]byte, error)
+	// what is accepted of each module, their doors, how a module's document
+	// is read from a catalogue and how its program is downloaded and found
+	modules     map[string]accept
+	doors       map[string]http.Handler
+	buildModule func(name, clans string) http.Handler
+	entry       func(ctx context.Context, catalogue, name string) (
+		[]byte, error,
+	)
+	fetch func(ctx context.Context, name, version, image string) error
+	has   func(name, version string) bool
 	// the clans that voted and wait, to be relayed or to be hosted; heard
 	// is when the ledger was last read for one
 	asking, wanting []string
@@ -176,7 +185,8 @@ func newLive(owner, name, started, file string,
 	l := &live{owner: owner, name: name, started: started, file: file,
 		offer: offer, changed: make(chan struct{}, 1),
 		rehosted: make(chan struct{}, 1),
-		mode:     "chosen", clans: started}
+		mode:     "chosen", clans: started,
+		has: func(string, string) bool { return false }}
 	if !strings.Contains(started, ",") {
 		l.mode = "own"
 	}
@@ -325,19 +335,27 @@ func (l *live) serve(build func(clans string) http.Handler) {
 }
 
 // serveModule gives the doors of the modules, made by build.
-func (l *live) serveModule(build func(clans string) http.Handler) {
+func (l *live) serveModule(build func(name, clans string) http.Handler) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.buildModule = build
-	l.doors = nil
-	if l.hosted != "" {
-		l.doors = build(l.hosted)
+	l.open()
+}
+
+// open makes the doors of what is accepted. The caller holds the lock.
+func (l *live) open() {
+	l.doors = map[string]http.Handler{}
+	if l.buildModule == nil || l.hosted == "" {
+		return
+	}
+	for name := range l.modules {
+		l.doors[name] = l.buildModule(name, l.hosted)
 	}
 }
 
 // signed checks a document against what the owner put in the register under
-// this row, and keeps it. The caller holds the lock.
-func (l *live) signed(ctx context.Context, doc []byte, row, file string) (
+// this row. The caller holds the lock.
+func (l *live) signed(ctx context.Context, doc []byte, row string) (
 	int, error,
 ) {
 	// one at a time, and the ledger is not asked for every stranger
@@ -354,6 +372,11 @@ func (l *live) signed(ctx context.Context, doc []byte, row, file string) (
 		return http.StatusForbidden, errors.New("this is not the setting " +
 			"the owner signed")
 	}
+	return http.StatusNoContent, nil
+}
+
+// keep puts a signed document by. The caller holds the lock.
+func keep(doc []byte, file string) (int, error) {
 	if err := write(file, string(doc)); err != nil {
 		return http.StatusInternalServerError, errors.New("cannot keep it")
 	}
@@ -376,7 +399,10 @@ func (l *live) take(ctx context.Context, doc []byte) (int, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	code, err := l.signed(ctx, doc, l.host(), l.file)
+	code, err := l.signed(ctx, doc, l.host())
+	if err == nil {
+		code, err = keep(doc, l.file)
+	}
 	if err != nil {
 		return code, err
 	}
@@ -394,25 +420,30 @@ func (l *live) takeHosting(ctx context.Context, doc []byte) (int, error) {
 	if err != nil {
 		return http.StatusBadRequest, err
 	}
+	row := l.host() + hostingRow
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if err := l.mayAccept(ctx, modules); err != nil {
+	code, err := l.signed(ctx, doc, row)
+	l.mu.Unlock()
+	if err != nil {
+		return code, err
+	}
+	// a download takes long: the relay is not held up meanwhile
+	if err := l.obtain(ctx, modules); err != nil {
 		return http.StatusConflict, err
 	}
-	code, err := l.signed(ctx, doc, l.host()+hostingRow, l.hostingFile())
-	if err != nil {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if code, err = keep(doc, l.hostingFile()); err != nil {
 		return code, err
 	}
 	if on != l.hosting || clans != l.hosted ||
 		!maps.Equal(modules, l.modules) {
 		l.hosting, l.hosted, l.modules = on, clans, modules
-		l.pages, l.doors = nil, nil
+		l.pages = nil
 		if l.build != nil && clans != "" {
 			l.pages = l.build(clans)
 		}
-		if l.buildModule != nil && clans != "" {
-			l.doors = l.buildModule(clans)
-		}
+		l.open()
 		tell(l.rehosted)
 	}
 	return code, nil
@@ -436,8 +467,9 @@ func (l *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		l.mu.Lock()
 		pages, hosting := l.pages, l.hosting
-		if strings.HasPrefix(r.URL.Path, modulePath) {
-			pages, hosting = l.doors, l.running() != ""
+		name, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		if door, ok := l.doors[name]; ok {
+			pages, hosting = door, l.running(name)
 		}
 		l.mu.Unlock()
 		if !hosting || pages == nil {
@@ -465,12 +497,13 @@ func (l *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			info["calls"] = l.name + startPath
 		}
 		// what this computer is able to run, and where it runs now
-		if have := built(); have != "" && l.entry != nil {
-			info["can"] = map[string]string{moduleName: have}
+		if l.fetch != nil {
+			info["runs"] = []string{"server"}
+			info["processor"] = runtime.GOARCH
 		}
 		info["modules"] = l.accepted()
 		if at := l.opened(); len(at) > 0 {
-			info["open"] = map[string][]string{moduleName: at}
+			info["open"] = at
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(info)
@@ -567,7 +600,7 @@ func (s relayServer) follow(ctx context.Context, parts []part,
 	}
 	var on bool
 	for _, p := range parts {
-		if p.name != "calls" && p.name != moduleName {
+		if p.name != "calls" {
 			start(p)
 		}
 	}
@@ -578,9 +611,19 @@ func (s relayServer) follow(ctx context.Context, parts []part,
 			start(p)
 		}
 	}
+	var ran []string
 	module := func() {
-		stop(moduleName)
-		if p, ok := named[moduleName]; ok && s.live.runs() != "" {
+		for _, name := range ran {
+			stop(name)
+		}
+		ran = nil
+		for name, version := range s.live.runs() {
+			p, err := s.modules().part(name, version)
+			if err != nil {
+				log.Printf("%s was not started: %v", name, err)
+				continue
+			}
+			ran = append(ran, name)
 			start(p)
 		}
 	}
@@ -604,7 +647,7 @@ func (s relayServer) follow(ctx context.Context, parts []part,
 			calls()
 			module()
 			s.sayStarts()
-			s.sayModule()
+			s.sayModules()
 		}
 	}
 }

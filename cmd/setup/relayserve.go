@@ -184,7 +184,7 @@ ops = ["Login", "NewProxy"]
 		filepath.ToSlash(s.at("relay.key")))
 	public := filepath.ToSlash(s.at("lego/certificates/" + s.name))
 	web := fmt.Sprintf(`{
-	admin localhost:2020
+	admin unix/%s
 	auto_https off
 }
 
@@ -215,7 +215,8 @@ https://%s:%d {
 		}
 	}
 %s}
-`, s.name, s.port, public, public, relayPath, line,
+`, filepath.ToSlash(s.at("caddy-admin.sock")), s.name, s.port,
+		public, public, relayPath, line,
 		turnPaths, turnAsk, s.rest())
 	for name, text := range map[string]string{
 		"frps.toml": frps, "Caddyfile": web, "members.json": "{}",
@@ -255,7 +256,9 @@ func (s relayServer) rest() string {
 		hostingInfo, startAt, hostingSetting, startAt, hostingAsk, startAt)
 	return fmt.Sprintf(`	# what this computer hosts, for the clan's page to show
 %s	redir /start %s
-	handle %s* {
+	# applications, at /name/C.../
+	@module path_regexp ^/[a-z][a-z0-9-]*/C[A-Z2-7]+(/|$)
+	handle @module {
 		reverse_proxy %s
 	}
 	handle_path /start/* {
@@ -266,7 +269,7 @@ func (s relayServer) rest() string {
 			flush_interval -1
 		}
 	}
-`, info, startPath, modulePath, startAt, startAt, callsAt)
+`, info, startPath, startAt, startAt, callsAt)
 }
 
 // lego is the certificate program; it sets the proof through this program.
@@ -330,18 +333,17 @@ func (s relayServer) parts(ctx context.Context) (
 			return nil, "", err
 		}
 		more = append(more, calls)
-		if built() != "" {
-			more = append(more, s.moduleProgram())
-		}
 	}
 	return append(more, []part{
-		{"relay gate", []string{"gate"}, []string{"ADDR=127.0.0.1:9000",
+		{name: "relay gate", args: []string{"gate"}, env: []string{
+			"ADDR=127.0.0.1:9000",
 			"MEMBERS=" + s.at("members.json"), "RELAY_HOST=" + s.name,
 			"LIST_URL=" + s.list, "CLANS=" + s.clans}},
-		{"relay", []string{"frps", "-c", s.at("frps.toml")}, nil},
-		{"relay https", []string{"caddy", "run", "--adapter", "caddyfile",
+		{name: "relay", args: []string{"frps", "-c", s.at("frps.toml")}},
+		{name: "relay https", args: []string{"caddy", "run",
+			"--adapter", "caddyfile",
 			"--config", s.at("Caddyfile")},
-			[]string{"XDG_DATA_HOME=" + s.at("caddy")}},
+			env: []string{"XDG_DATA_HOME=" + s.at("caddy")}},
 	}...), line, nil
 }
 

@@ -60,11 +60,26 @@ clan's), and a call uses only that clan's relays. The computer is also a relay
 for calls (ports 3478 and 49160 to 49199). A calls service that is given the
 clan finds it by itself, once the relay is on the clan's list.
 
-A relay with an owner can also host a module: today the game Matchstick. The
-owner switches it on as calls, accepting one version of it from the module
-catalogue; members of each clan hosted for open `/matchstick/C.../` through a
-gated link. Only our publisher's image is run, the one copied into this kit,
-so a new version of a module needs a new kit.
+A relay with an owner can also host applications, from any publisher. The
+owner switches one on as calls, signing which catalogue names it and which
+version is accepted; only then is it downloaded. Members of each clan hosted
+for open `/name/C.../` through a gated link.
+
+An application runs as a user of its own: it cannot read the computer's keys
+or the other applications' data, or open the settings page. It does share the
+computer's network, and it serves every clan it is hosted for.
+
+### Publish an application
+
+No access to our code or to this kit is needed, and your code can stay private.
+
+- Put a Linux image in any public registry, for `amd64` and, for ARM
+  computers, `arm64`. Its `ENTRYPOINT` is one program that needs no other
+  file of the image (a static binary).
+- That program is started as `serve -addr ADDRESS -data FOLDER`. It serves web
+  pages on the address, with relative links, and writes only in the folder.
+- List it in a catalogue under `module/<name>`: `{"v":1,"key":"<name>",
+  "runs":"server","image":"registry/you/name@sha256:..."}`.
 
 ### Set it up
 

@@ -98,6 +98,10 @@ func (c *computer) handler(ctx context.Context) http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fromModule(r) {
+			http.Error(w, "not for applications", http.StatusForbidden)
+			return
+		}
 		origin := r.Header.Get("Origin")
 		if !slices.Contains(names, r.Host) ||
 			(origin != "" && origin != "http://"+r.Host) {

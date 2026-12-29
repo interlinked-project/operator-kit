@@ -6,7 +6,6 @@ ARG PAGE_IMAGE=ghcr.io/interlinked-project/clan-fe:sha-56d3bd7
 ARG CMS_IMAGE=ghcr.io/interlinked-project/cms:sha-2e8f867
 ARG RELAY_IMAGE=ghcr.io/interlinked-project/web-relay:sha-53a1f08
 ARG CALLS_IMAGE=ghcr.io/interlinked-project/calls:sha-639aad0
-ARG MATCHSTICK_IMAGE=ghcr.io/interlinked-project/matchstick@sha256:c2c74e685de42a93f48e603b6fee0771b0752a9695d35fd5278b0211c75f7268
 
 # built on the build machine's own processor, for the one asked for
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
@@ -27,7 +26,6 @@ FROM ${RELAY_IMAGE} AS relay
 FROM ghcr.io/fatedier/frps:v0.71.1 AS frps
 FROM goacme/lego:v4.21.0 AS lego
 FROM ${CALLS_IMAGE} AS calls
-FROM ${MATCHSTICK_IMAGE} AS matchstick
 
 FROM ${PAGE_IMAGE}
 USER root
@@ -44,9 +42,13 @@ COPY --from=frps /usr/bin/frps /usr/local/bin/
 COPY --from=lego /lego /usr/local/bin/
 # calls, for a relay to host
 COPY --from=calls /calls /usr/local/bin/
-# a module a relay can host, from the very image the catalogue pins
-COPY --from=matchstick /matchstick /usr/local/bin/
 COPY --from=build /out/setup /usr/local/bin/
+# A hosted application runs as a user of its own, and only this program may
+# start one. It alone can run this file: it carries the right to change user.
+RUN apk add --no-cache libcap \
+    && chown 10001 /usr/local/bin/setup && chmod 0500 /usr/local/bin/setup \
+    && setcap cap_setuid,cap_setgid,cap_kill,cap_chown+ep \
+        /usr/local/bin/setup
 ENV HOME=/data
 USER 10001
 EXPOSE 8741 8750

@@ -45,13 +45,19 @@ func hasCalls() bool {
 func (s relayServer) callsProgram(turnSecret, issue string) part {
 	port := ":" + strconv.Itoa(turnPort)
 	turn := "turn:" + s.name + port + "?transport="
-	return part{"calls", []string{"calls", "serve", "-addr", callsAt,
+	return part{name: "calls", args: []string{"calls", "serve",
+		"-addr", callsAt,
 		"-data", filepath.ToSlash(s.at("calls")), "-public", s.url(),
 		"-stun", "stun:" + s.name + port,
 		"-turn", turn + "udp," + turn + "tcp",
 		"-clan", s.clanInfo(s.hosted)},
-		[]string{"CALLS_TURN_SECRET=" + turnSecret,
+		env: []string{"CALLS_TURN_SECRET=" + turnSecret,
 			"CALLS_ISSUE_SECRET=" + issue}}
+}
+
+// modules is beside the relay's folder, which module users cannot enter.
+func (s relayServer) modules() modules {
+	return modules{filepath.Join(filepath.Dir(s.data), "modules")}
 }
 
 // follows lets the owner change who is served, starting from what the last
@@ -65,18 +71,19 @@ func (s *relayServer) follows() error {
 		url:    or("KIT_RPC", "https://soroban-testnet.stellar.org"),
 		source: me.payer.Address()}
 	owner := s.owner
-	var catalogue func(context.Context, string) ([]byte, error)
-	if at := catalogueID(); at != "" {
-		catalogue = func(ctx context.Context, name string) ([]byte, error) {
-			return ledger.module(ctx, at, name)
-		}
-	}
 	register := or("KIT_REGISTER", registerID)
 	s.live = newLive(owner, s.url(), s.clans, s.at("serving.json"),
 		func(ctx context.Context, row string) ([]byte, error) {
 			return ledger.offer(ctx, register, owner, row)
 		})
-	s.live.entry = catalogue
+	s.live.entry = ledger.module
+	m, web := s.modules(), &http.Client{}
+	s.live.has = m.has
+	s.live.fetch = func(ctx context.Context,
+		name, version, image string,
+	) error {
+		return fetchProgram(ctx, web, image, m.program(name, version))
+	}
 	s.live.voted = func(ctx context.Context, clan, row string) (bool, error) {
 		return ledger.hosted(ctx, clan, owner, row)
 	}
@@ -199,8 +206,14 @@ func (s relayServer) host(ctx context.Context, turnSecret string) (
 		with.clans = clans
 		return with.starts(issue, ledger, gate)
 	})
-	s.live.serveModule(func(clans string) http.Handler {
-		return s.moduleDoors(clans, ledger, gate)
+	s.live.serveModule(func(name, clans string) http.Handler {
+		n, err := s.modules().number(name)
+		if err != nil {
+			log.Printf("%s cannot be opened: %v", name, err)
+			return http.NotFoundHandler()
+		}
+		at := "127.0.0.1:" + strconv.Itoa(modulePort+n)
+		return s.moduleDoors(name, at, clans, ledger, gate)
 	})
 	l, err := net.Listen("tcp", startAt)
 	// a restart may ask before the last run has let the port go
@@ -216,7 +229,7 @@ func (s relayServer) host(ctx context.Context, turnSecret string) (
 	context.AfterFunc(ctx, func() { srv.Close() })
 	go srv.Serve(l)
 	s.sayStarts()
-	s.sayModule()
+	s.sayModules()
 	return s.callsProgram(turnSecret, issue), nil
 }
 
