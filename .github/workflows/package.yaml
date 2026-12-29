@@ -60,6 +60,15 @@ jobs:
           tags: |
             type=ref,event=branch
             type=sha,format=short
+      # the image is started before it is published
+      - name: Build the image to check
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: kit:check
+      - name: Check that the image starts
+        run: bash .github/start-check.sh kit:check
       - name: Build and push the image
         uses: docker/build-push-action@v6
         with:
